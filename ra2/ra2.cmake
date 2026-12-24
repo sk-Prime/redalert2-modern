@@ -395,6 +395,7 @@ set(rb_main_cases
   "touch-cross-mouse|touch_input.py|--case,cross-mouse,--log,@W@.log"
   "touch-auto|touch_input.py|--case,auto,--log,@W@.log"
   "touch-auto-off|touch_input.py|--case,auto-off,--log,@W@.log"
+  "touch-ribbon|touch_input.py|--case,ribbon,--log,@W@.log"
   "hd-vehicles|hd_vehicles.py|--log,@W@.log"
   "hd-vehicles-3x|hd_vehicles.py|--case,units,--scale,3,--budget-ms,0,--log,@W@.log"
   "hd-air-base|hd_vehicles.py|--case,air-base,--log,@W@.log"

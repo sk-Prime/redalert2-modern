@@ -264,7 +264,9 @@ bool menu_like();                 // a menu, or a scenario's loading screen, is 
 bool dialog_box_shown(int *w, int *h);
 
 // The touch controls (Scout1248): on where the screen is touched (iOS; Linux from its first touch,
-// touch_at_first_touch), or with RA2_NATIVE_TOUCH_UI=1 (tests). A column of toggles at the usable part's left edge:
+// touch_at_first_touch), or with RA2_NATIVE_TOUCH_UI=1 (tests). A two-column ribbon of toggles at the usable part's
+// left edge (columns, not one column: one column of 44-point buttons ran off the bottom of a
+// landscape phone, over the command bar; the ribbon's rects stop above it, layout_ribbon):
 // force fire (Ctrl), force move (Alt), add to the selection (Shift) stay held while on;
 // attack-move (Ctrl and Shift held together, the original's keyboard form:
 // Unknown_Can_Force_Order 0x006F6670 reads 0x00A40BAC and 0x00A40BB4, Options +0x94
@@ -309,6 +311,17 @@ constexpr int kToggleCount = 10, kFireToggle = 0, kMoveToggle = 1, kAddToggle = 
 // The floating buttons, as the input script's "toolbar ITEM" and RA2_NATIVE_TOOLBAR_TAPS name
 // them: -2 Skip (lane I), -3 Keys (lane C10).
 constexpr int kSkipButton = -2, kKeysButton = -3;
+// The drawn ribbon's header/handle (never an item of toggles[], so the items' script numbers
+// above stay): the header row of the expanded panel, the ">>" handle when collapsed. Tapping
+// either flips ribbon_open; the choice is kept for the session, across screens (show_controls
+// does not reset it). The iOS glass toolbar has its own "…" toggle and never uses this.
+constexpr int kRibbonButton = -4;
+bool ribbon_open = true;
+// The ribbon's rects in window points, made by layout_ribbon() at the end of update_layout()
+// only (a layout change: resize, rotation, split/zoom/dialog), never per frame: drawing and
+// hit-testing read these as they stand. Zero-size until the first layout (nothing to hit).
+hostos::Rect ribbon_panel = {0, 0, 0, 0}, ribbon_header = {0, 0, 0, 0}, ribbon_handle = {0, 0, 0, 0};
+hostos::Rect ribbon_buttons[kToggleCount] = {};
 // Which touch controls are shown (lane C10): the toolbar in play (a game frame ran, no dialog
 // up, no movie), the Keys button in the menus (a dialog up, in play too: Options, save
 // descriptions), the Skip button during a cutscene, nothing otherwise (start-up, loading).
@@ -516,6 +529,7 @@ void press_escape();
 void set_attack_move(bool on);
 void sync_toolbar();
 hostos::Rect keys_rect();
+void layout_ribbon();            // the touch ribbon's cached rects (made in update_layout only)
 bool drawable_waiting = false;   // the window's drawable had no size at the last present (lane P32)
 void redraw();
 // The layout's log line, written when it differs from the last one (lane C18: a layout made
@@ -757,7 +771,7 @@ void update_layout()
     // The render scale (lane C16, Zoom gestures: the game's screen twice the window's in its map
     // column and above the command bar; link/native_map_zoom.cpp Native_Render_Size).
     render_scale = ra2_enh_render_scale();
-    if (render_scale > 1 && update_layout_scaled()) return;
+    if (render_scale > 1 && update_layout_scaled()) { layout_ribbon(); return; }
     double pw = split_on ? pic_w - kSidebarWidth + kSidebarWidth * split_ratio : pic_w;
     // The menus' size (lane Y11b, user rule 2026-11-17: the original by default, filling as an
     // enhancement). By default each game as its original: Red Alert 2 runs its menus at the game
@@ -788,6 +802,7 @@ void update_layout()
         log_layout("host: layout: in-play dialogs in a box %dx%d of %dx%d: %.0f,%.0f %.0fx%.0f in %.0fx%.0f\n", bw, bh, pic_w, pic_h,
                    px, py, bw * scale, bh * scale, usable.w, usable.h);
         if (system_toolbar) hostos::keys_button_place(keys_rect());
+        layout_ribbon();
         return;
     }
     picture = hostos::Rect{usable.x + (usable.w - pw * scale) / 2, usable.y + (usable.h - pic_h * scale) / 2, pw * scale, pic_h * scale};
@@ -818,6 +833,7 @@ void update_layout()
         log_layout("host: layout: map zoom %.3f, sidebar %.1f,%.1f %.1fx%.1f\n", map_zoom, side.dx, side.dy, side.dw, side.dh);
     }
     if (system_toolbar) hostos::keys_button_place(keys_rect());
+    layout_ribbon();
 }
 // Window points to game pixels and back through the regions (split or zoom layout); a point
 // outside every region (a letterbox bar) is taken at the nearest region's edge.
@@ -934,32 +950,84 @@ hostos::Rect keys_rect()
     }
     return hostos::Rect{usable.x + margin, usable.y + margin, left >= wide + 2 * margin ? wide : bar, bar};
 }
-// The toggles' places in window points (the Mac's drawn controls, tests): a column at the
-// usable part's left edge in play; the floating Skip button at its top right, Keys at its top
-// left (keys_rect; never shown with the toolbar).
-// The Keys controls are not shown with touch_auto (lane L13: no on-screen keyboard to raise).
+// The toggles' places in window points (the Mac's drawn controls, tests): a two-column ribbon
+// at the usable part's left edge in play; the floating Skip button at its top right, Keys at its top
+// left (keys_rect; never shown with the toolbar). The ribbon's rects are made by layout_ribbon()
+// at the end of update_layout() (not here, not per frame): the panel fits above the command bar
+// (the picture's bottom rows: under the tactical area, game_to_window of its bottom edge), with
+// an 8-point gap, shrinking its rows to fit down to a floor; a row that still would not fit is
+// left empty (never drawn, never hit). Collapsed, only the handle at the panel's top-left corner
+// is there (the header row when open).
+// The Keys controls are not shown with touch_auto (lane L13: no on-screen keyboard to raise);
+// turning touch_auto on sets layout_dirty, so the ribbon is laid out again without it.
 bool keys_hidden(int i) { return touch_auto && (i == kKeysToggle || i == kKeysButton); }
+void layout_ribbon()
+{
+    const double k = units_per_point();
+    const double edge = 6 * k, pad = 6 * k, gap = 6 * k, header_h = 36 * k;
+    double limit = usable.y + usable.h;                     // the bottom the ribbon must stay above
+    if (picture.h > 0) limit = SDL_min(limit, picture.y + picture.h);
+    int full[4];
+    if (ra2_enh_tactical_rect(full)) {
+        float wx = 0, wy = 0;
+        game_to_window(0, (float)(full[1] + full[3]), &wx, &wy);   // the command bar's top edge
+        if (wy > usable.y) limit = SDL_min(limit, (double)wy);
+    }
+    limit -= 8 * k;
+    int visible[kToggleCount], nvis = 0;
+    for (int i = 0; i < kToggleCount; ++i)
+        if (!keys_hidden(i)) visible[nvis++] = i;
+    int rows = SDL_max(1, (nvis + 1) / 2);
+    double col_w = 62 * k, panel_w = 2 * pad + 2 * col_w + gap;
+    double max_w = usable.w - 2 * edge;
+    if (panel_w > max_w) {
+        col_w = SDL_max(44 * k, (max_w - 2 * pad - gap) / 2);
+        panel_w = 2 * pad + 2 * col_w + gap;
+    }
+    double panel_x = usable.x + edge, panel_y = usable.y + edge;
+    double avail_h = limit - (panel_y + header_h + pad) - pad;
+    double row_h = SDL_clamp((avail_h - (rows - 1) * gap) / rows, 30 * k, 42 * k);
+    double panel_h = header_h + pad + rows * row_h + (rows - 1) * gap + pad;
+    ribbon_panel = hostos::Rect{panel_x, panel_y, panel_w, panel_h};
+    ribbon_header = hostos::Rect{panel_x, panel_y, panel_w, header_h};
+    ribbon_handle = hostos::Rect{panel_x, panel_y, 44 * k, 44 * k};
+    for (int i = 0; i < kToggleCount; ++i) ribbon_buttons[i] = hostos::Rect{0, 0, 0, 0};
+    for (int slot = 0; slot < nvis; ++slot) {
+        double x = panel_x + pad + (slot % 2) * (col_w + gap);
+        double y = panel_y + header_h + pad + (slot / 2) * (row_h + gap);
+        if (y + row_h <= limit)
+            ribbon_buttons[visible[slot]] = hostos::Rect{x, y, col_w, row_h};
+    }
+    log_layout("host: layout: ribbon panel %.0f,%.0f %.0fx%.0f, rows %.0f points, bottom limit %.0f\n",
+               panel_x, panel_y, panel_w, panel_h, row_h, limit);
+}
 hostos::Rect toggle_rect(int i)
 {
     const double k = units_per_point();
-    double size = 44 * k, gap = 6 * k, edge = 6 * k;
+    double size = 44 * k, edge = 6 * k;
+    if (i == kRibbonButton) return ribbon_open ? ribbon_header : ribbon_handle;
     if (i == kKeysButton) return keys_rect();
     if (i < 0) return hostos::Rect{usable.x + usable.w - edge - 2 * size, usable.y + edge, 2 * size, size};
-    int slot = touch_auto && i > kKeysToggle ? i - 1 : i;     // no gap where Keys is not shown
-    return hostos::Rect{usable.x + edge, usable.y + edge + slot * (size + gap), size, size};
+    return ribbon_buttons[i];
 }
-// The drawn controls shown now: the toggles (play), or one floating button (-2, -3).
+// The drawn controls shown now: the toggles (play, and only when the ribbon is open; its
+// header/handle is kRibbonButton, picked separately in toggle_at and drawn in draw_overlay),
+// or one floating button (-2, -3).
 int shown_buttons(int *first)
 {
-    if (controls == Controls::play) return *first = 0, kToggleCount;
+    if (controls == Controls::play) return *first = 0, ribbon_open ? kToggleCount : 0;
     if (controls == Controls::menu) return *first = kKeysButton, keys_hidden(kKeysButton) ? 0 : 1;
     if (controls == Controls::movie) return *first = kSkipButton, 1;
     return *first = 0, 0;
 }
-// The drawn control under a window point (an item, kSkipButton, kKeysButton), or -1.
+// The drawn control under a window point (an item, kRibbonButton, kSkipButton, kKeysButton), or -1.
 int toggle_at(float wx, float wy)
 {
     if (!touch_ui || system_toolbar) return -1;
+    if (controls == Controls::play) {
+        hostos::Rect r = toggle_rect(kRibbonButton);
+        if (wx >= r.x && wx < r.x + r.w && wy >= r.y && wy < r.y + r.h) return kRibbonButton;
+    }
     int first = 0, count = shown_buttons(&first);
     for (int k = 0; k < count; ++k) {
         int i = first + k;
@@ -1647,6 +1715,16 @@ void release_modes();
 // touched: the input script's and RA2_NATIVE_TOOLBAR_TAPS' taps on one do nothing.
 void toolbar_tapped(int i)
 {
+    if (i == kRibbonButton) {
+        if (controls != Controls::play) {
+            fprintf(stderr, "host: ribbon button tapped while hidden: nothing\n");
+            return;
+        }
+        ribbon_open = !ribbon_open;
+        fprintf(stderr, "host: ribbon %s\n", ribbon_open ? "expanded" : "collapsed");
+        redraw();
+        return;
+    }
     if (i == kSkipButton || i == kKeysButton) {
         bool shown = controls == (i == kSkipButton ? Controls::movie : Controls::menu) && !keys_hidden(i);
         if (!shown) {
@@ -1658,7 +1736,7 @@ void toolbar_tapped(int i)
         else press_toggle(kKeysToggle);
         return;
     }
-    if (controls != Controls::play || keys_hidden(i)) {
+    if (controls != Controls::play || keys_hidden(i) || (!system_toolbar && !ribbon_open)) {
         fprintf(stderr, "host: toolbar item %d tapped while hidden: nothing\n", i);
         return;
     }
@@ -1912,6 +1990,7 @@ void finger_event(SDL_TouchFingerEvent const &f, Uint32 type)
         fprintf(stderr, "host: touch controls on: a touch from %s%s%s (the mouse stays the pointer)\n",
                 direct ? "the touch screen" : "the input script", name ? " " : "", name ? name : "");
         layout_dirty = true;
+        layout_ribbon();   // this touch is already the controls': no Keys slot in the ribbon from here on
     }
     if (!scripted && (!touch_ui || !direct)) return;
     if (direct) count_direct_finger(f, type);
@@ -2387,7 +2466,7 @@ void present(const void *pixels, int width, int height, int pitch, int bits)
     if (SDL_IsMainThread() && SDL_GetTicks() - last_present_ms >= 100) present_deferred();
 }
 
-// The touch controls over the picture (Scout1248): the toggles, and while the device
+// The touch controls over the picture (Scout1248): the ribbon of toggles, and while the device
 // is folded a note in place of the game.
 void draw_overlay(float density)
 {
@@ -2402,27 +2481,72 @@ void draw_overlay(float density)
     }
     if (!touch_ui || system_toolbar) return;
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    int first = 0, count = shown_buttons(&first);
-    for (int k = 0; k < count; ++k) {
-        int i = first + k;
-        if (keys_hidden(i)) continue;
-        hostos::Rect r = toggle_rect(i);
+    const float upp = (float)units_per_point();
+    auto fill_box = [&](hostos::Rect r, Uint8 red, Uint8 green, Uint8 blue, Uint8 alpha) {
         SDL_FRect box = {(float)(r.x * density), (float)(r.y * density), (float)(r.w * density), (float)(r.h * density)};
-        bool on = i >= 0 ? toggles[i].on : i == kKeysButton && (toggles[kKeysToggle].on || text_input_on);
-        if (on) SDL_SetRenderDrawColor(renderer, 200, 30, 20, 210);
-        else SDL_SetRenderDrawColor(renderer, 0, 0, 0, 150);
+        SDL_SetRenderDrawColor(renderer, red, green, blue, alpha);
         SDL_RenderFillRect(renderer, &box);
+    };
+    auto border_box = [&](hostos::Rect r) {
+        SDL_FRect box = {(float)(r.x * density), (float)(r.y * density), (float)(r.w * density), (float)(r.h * density)};
         SDL_SetRenderDrawColor(renderer, 230, 200, 60, 230);
         SDL_RenderRect(renderer, &box);
-        char label[8];
-        snprintf(label, sizeof label, "%s", i == kSkipButton ? "SKIP" : i == kKeysButton ? "KEYS" : toggles[i].label);
+    };
+    auto draw_text = [&](hostos::Rect r, const char *label) {
         float tw = 8.0f * (float)strlen(label);
-        // 1.25 times the debug font, narrower for a label wider than its button (A-MOVE: 60 points in 44).
-        const float upp = (float)units_per_point();
+        if (tw <= 0) return;
+        // 1.25 times the debug font, narrower for a label wider than its box (A-MOVE: 48 points in 62).
         float text_scale = density * std::min(1.25f * upp, ((float)r.w - 6 * upp) / tw);
+        if (text_scale <= 0) return;
+        SDL_SetRenderDrawColor(renderer, 230, 200, 60, 255);
         SDL_SetRenderScale(renderer, text_scale, text_scale);
-        SDL_RenderDebugText(renderer, (box.x + box.w / 2) / text_scale - tw / 2, (box.y + box.h / 2) / text_scale - 4, label);
+        SDL_RenderDebugText(renderer, ((float)(r.x + r.w / 2) * density) / text_scale - tw / 2,
+                            ((float)(r.y + r.h / 2) * density) / text_scale - 4, label);
         SDL_SetRenderScale(renderer, 1, 1);
+    };
+    if (controls == Controls::play) {
+        // The ribbon (layout_ribbon: rects as laid out): the panel and its header toggle always,
+        // the items only when open; collapsed, the handle alone, red with a gold dot while a
+        // mode is on, so a held Fire/Move/Add/A-Move is never invisible.
+        bool mode_on = toggles[kFireToggle].on || toggles[kMoveToggle].on || toggles[kAddToggle].on || toggles[kAttackMove].on;
+        if (ribbon_open && ribbon_panel.w > 0) {
+            fill_box(ribbon_panel, 0, 0, 0, 170);
+            border_box(ribbon_panel);
+            fill_box(hostos::Rect{ribbon_header.x, ribbon_header.y + ribbon_header.h - 1.5 * upp, ribbon_header.w, 1.5 * upp},
+                     230, 200, 60, 200);
+            draw_text(ribbon_header, "TOUCH <");
+            int first = 0, count = shown_buttons(&first);
+            for (int k = 0; k < count; ++k) {
+                int i = first + k;
+                if (keys_hidden(i)) continue;
+                hostos::Rect r = toggle_rect(i);
+                if (r.w <= 0 || r.h <= 0) continue;    // a row that did not fit above the command bar
+                if (toggles[i].on) fill_box(r, 200, 30, 20, 210);
+                else fill_box(r, 45, 48, 58, 185);
+                border_box(r);
+                draw_text(r, toggles[i].label);
+            }
+        } else if (ribbon_handle.w > 0) {
+            if (mode_on) fill_box(ribbon_handle, 200, 30, 20, 210);
+            else fill_box(ribbon_handle, 0, 0, 0, 150);
+            border_box(ribbon_handle);
+            draw_text(ribbon_handle, ">>");
+            if (mode_on)
+                fill_box(hostos::Rect{ribbon_handle.x + ribbon_handle.w - 12 * upp, ribbon_handle.y + 4 * upp, 8 * upp, 8 * upp},
+                         230, 200, 60, 255);
+        }
+    } else {
+        int first = 0, count = shown_buttons(&first);
+        for (int k = 0; k < count; ++k) {
+            int i = first + k;
+            if (keys_hidden(i)) continue;
+            hostos::Rect r = toggle_rect(i);
+            bool on = i >= 0 ? toggles[i].on : i == kKeysButton && (toggles[kKeysToggle].on || text_input_on);
+            if (on) fill_box(r, 200, 30, 20, 210);
+            else fill_box(r, 0, 0, 0, 150);
+            border_box(r);
+            draw_text(r, i == kSkipButton ? "SKIP" : i == kKeysButton ? "KEYS" : toggles[i].label);
+        }
     }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
 }
@@ -3327,14 +3451,15 @@ void script_parse_line(char *line)
         }
         if (action == "toolbar") {
             // toolbar ITEM: the touch controls' item as its button sends it (toolbar_tapped;
-            // 3 is A-Move, -2 the Skip button, -3 the Keys button; lane C8's tests, as
-            // RA2_NATIVE_TOOLBAR_TAPS on iOS). A hidden control's tap does nothing.
+            // 3 is A-Move, -2 the Skip button, -3 the Keys button, -4 the ribbon's header;
+            // lane C8's tests, as RA2_NATIVE_TOOLBAR_TAPS on iOS). A hidden control's tap
+            // does nothing.
             Scripted s = {frame, {}, std::string()};
             if (script_ms >= 0) { s.ms = script_ms; s.frame = 0x7FFFFFFF; s.dialog = script_dialog; }
             s.event.type = kScriptedToolbar;
             s.event.user.code = tokens.size() >= 3 ? atoi(tokens[2].c_str()) : -1;
             ok = (s.event.user.code >= 0 && s.event.user.code < kToggleCount) || s.event.user.code == kSkipButton
-                 || s.event.user.code == kKeysButton;
+                 || s.event.user.code == kKeysButton || s.event.user.code == kRibbonButton;
             if (ok) script_out->push_back(s);
             if (!ok) fprintf(stderr, "input-script: cannot read line %d %s\n", frame, action.c_str());
             return;
