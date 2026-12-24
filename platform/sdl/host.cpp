@@ -279,9 +279,10 @@ bool menu_like();                 // a menu, or a scenario's loading screen, is 
 bool dialog_box_shown(int *w, int *h);
 
 // The touch controls (Scout1248): on where the screen is touched (iOS; Linux from its first touch,
-// touch_at_first_touch), or with RA2_NATIVE_TOUCH_UI=1 (tests). A ribbon of toggles along the usable part's
-// top edge, expanding sideways from its toggle cell (a vertical column of 44-point buttons ran
-// off the bottom of a landscape phone; a top row cannot reach the command bar, layout_ribbon):
+// touch_at_first_touch), or with RA2_NATIVE_TOUCH_UI=1 (tests). A ribbon of toggles down the map's
+// right edge, before the sidebar panel, opening bottom to top from its toggle cell (a column of
+// 44-point buttons ran off the bottom of a landscape phone; 26-point cells stop above the
+// command bar, layout_ribbon):
 // force fire (Ctrl), force move (Alt), add to the selection (Shift) stay held while on;
 // attack-move (Ctrl and Shift held together, the original's keyboard form:
 // Unknown_Can_Force_Order 0x006F6670 reads 0x00A40BAC and 0x00A40BB4, Options +0x94
@@ -327,7 +328,7 @@ constexpr int kToggleCount = 10, kFireToggle = 0, kMoveToggle = 1, kAddToggle = 
 // them: -2 Skip (lane I), -3 Keys (lane C10).
 constexpr int kSkipButton = -2, kKeysButton = -3;
 // The drawn ribbon's toggle cell (never an item of toggles[], so the items' script numbers
-// above stay): the strip's first cell when open ("<"), the whole strip (">>" handle) when
+// above stay): the strip's bottom cell when open ("v"), that cell alone ("^" handle) when
 // collapsed. Tapping it flips ribbon_open; the choice is kept for the session, across screens
 // (show_controls does not reset it). The iOS glass toolbar has its own "…" toggle and never
 // uses this.
@@ -979,37 +980,55 @@ hostos::Rect keys_rect()
     }
     return hostos::Rect{usable.x + margin, usable.y + margin, left >= wide + 2 * margin ? wide : bar, bar};
 }
-// The toggles' places in window points (the Mac's drawn controls, tests): a ribbon strip along
-// the usable part's top edge in play, like the command bar at its bottom; the floating Skip
-// button at its top right, Keys at its top left in the menus (keys_rect; never shown with the
-// toolbar). The strip's first cell is the toggle (kRibbonButton); the items follow it in
-// toggles[] order, expanding sideways. The rects are made by layout_ribbon() at the end of
-// update_layout() (not here, not per frame): cells are as wide as fit the usable width (46
-// points at most; a landscape usable area is wider than 11 cells even at the folded cutoff of
-// 480 points, and below that the game is paused with the folded note anyway).
-// The Keys controls are not shown with touch_auto (lane L13: no on-screen keyboard to raise);
+// The toggles' places in window points (the Mac's drawn controls, tests): a slim ribbon strip
+// down the map's right edge, just before the sidebar panel in play; the floating Skip button at
+// its top right, Keys at its top left in the menus (keys_rect; never shown with the toolbar).
+// The strip's bottom cell is the toggle (kRibbonButton); the items stack above it in toggles[]
+// order (FIRE first, just above the toggle), opening bottom to top. The rects are made by
+// layout_ribbon() at the end of update_layout() (not here, not per frame): 26-point cells
+// (24-point icons), shrinking to fit between the usable area's top and the command bar's top
+// edge (the tactical area's bottom, game_to_window), so the strip never covers that bar. The
+// Keys controls are not shown with touch_auto (lane L13: no on-screen keyboard to raise);
 // turning touch_auto on sets layout_dirty, so the ribbon is laid out again without it.
 bool keys_hidden(int i) { return touch_auto && (i == kKeysToggle || i == kKeysButton); }
 void layout_ribbon()
 {
     const double k = units_per_point();
-    const double edge = 6 * k, cell_h = 48 * k;
+    const double edge = 6 * k;
     int visible[kToggleCount], nvis = 0;
     for (int i = 0; i < kToggleCount; ++i)
         if (!keys_hidden(i)) visible[nvis++] = i;
-    int cells = nvis + 1;                                   // the toggle cell, then the items
-    double avail_w = usable.w - 2 * edge;
-    double cell_w = SDL_min(46 * k, avail_w / cells);
-    double panel_x = usable.x + edge, panel_y = usable.y + edge;
-    ribbon_panel = hostos::Rect{panel_x, panel_y, cells * cell_w, cell_h};
-    ribbon_header = hostos::Rect{panel_x, panel_y, cell_w, cell_h};
-    ribbon_handle = ribbon_header;                          // collapsed: that one cell alone
+    int cells = nvis + 1;                                   // the toggle cell, then the items above it
+    // The sidebar panel's left edge in window points (through the layout's regions, so split,
+    // zoom and scaled layouts put the strip beside the panel as shown); the picture's own
+    // sidebar fraction when that lands outside the usable area (a dialog box layout).
+    float side_fx = 0, side_fy = 0;
+    game_to_window((float)(pic_w - kSidebarWidth), 0, &side_fx, &side_fy);
+    double side_x = (double)side_fx;
+    if (!(side_x > usable.x && side_x <= usable.x + usable.w))
+        side_x = picture.w > 0 ? picture.x + picture.w * (pic_w - kSidebarWidth) / pic_w : usable.x + usable.w;
+    // The bottom the strip stands on: the command bar's top edge under the tactical area.
+    double bottom = usable.y + usable.h;
+    if (picture.h > 0) bottom = SDL_min(bottom, picture.y + picture.h);
+    int full[4];
+    if (ra2_enh_tactical_rect(full)) {
+        float wx = 0, wy = 0;
+        game_to_window(0, (float)(full[1] + full[3]), &wx, &wy);
+        if (wy > usable.y) bottom = SDL_min(bottom, (double)wy);
+    }
+    bottom -= 8 * k;
+    double cell = SDL_clamp((bottom - (usable.y + edge)) / cells, 16 * k, 26 * k);
+    double panel_h = cells * cell, panel_y = bottom - panel_h;
+    double panel_x = side_x - edge - cell;
+    ribbon_panel = hostos::Rect{panel_x, panel_y, cell, panel_h};
+    ribbon_header = hostos::Rect{panel_x, bottom - cell, cell, cell};
+    ribbon_handle = ribbon_header;                          // collapsed: that bottom cell alone
     for (int i = 0; i < kToggleCount; ++i) ribbon_buttons[i] = hostos::Rect{0, 0, 0, 0};
     for (int slot = 0; slot < nvis; ++slot)
         ribbon_buttons[visible[slot]] =
-            hostos::Rect{panel_x + (slot + 1) * cell_w, panel_y, cell_w, cell_h};
-    log_layout("host: layout: ribbon strip %.0f,%.0f %.0fx%.0f, cells %.0f points x %d\n",
-               panel_x, panel_y, cells * cell_w, cell_h, cell_w, cells);
+            hostos::Rect{panel_x, bottom - (slot + 2) * cell, cell, cell};
+    log_layout("host: layout: ribbon strip %.0f,%.0f %.0fx%.0f, cells %.0f points x %d, sidebar edge %.0f\n",
+               panel_x, panel_y, cell, panel_h, cell, cells, side_x);
 }
 // The ribbon's icons decoded to textures (once, at their first drawing: the renderer is there).
 // Nearest scaling keeps the pixel art crisp at button size. A failed decode leaves the texture
@@ -2547,19 +2566,20 @@ void draw_overlay(float density)
         SDL_SetRenderScale(renderer, 1, 1);
     };
     if (controls == Controls::play) {
-        // The ribbon strip (layout_ribbon: rects as laid out), like the command bar at the
-        // picture's bottom: the toggle cell first, then the items' icons expanding sideways;
-        // collapsed, the toggle cell alone, red with a gold dot while a mode is on, so a held
-        // Fire/Move/Add/A-Move is never invisible. The icons are coloured pixel art: they keep
-        // their colours (a neutral gray modulation dims the inactive ones, hues preserved);
-        // active is the red cell fill. A button whose icon failed to decode draws its label.
+        // The ribbon strip (layout_ribbon: rects as laid out) down the sidebar panel's left
+        // edge: the toggle cell at its bottom, the items' icons above it (FIRE first),
+        // opening bottom to top; collapsed, the toggle cell alone, red with a gold dot while
+        // a mode is on, so a held Fire/Move/Add/A-Move is never invisible. The icons are
+        // coloured pixel art: they keep their colours (a neutral gray modulation dims the
+        // inactive ones, hues preserved); active is the red cell fill. A button whose icon
+        // failed to decode draws its label (shrunk to the cell by draw_text's own scaling).
         load_ribbon_icons();
         bool mode_on = toggles[kFireToggle].on || toggles[kMoveToggle].on || toggles[kAddToggle].on || toggles[kAttackMove].on;
         if (ribbon_open && ribbon_panel.w > 0) {
             fill_box(ribbon_panel, 0, 0, 0, 170);
             border_box(ribbon_panel);
             fill_box(ribbon_header, 60, 64, 76, 190);
-            draw_text(ribbon_header, "<");
+            draw_text(ribbon_header, "v");
             int first = 0, count = shown_buttons(&first);
             for (int k = 0; k < count; ++k) {
                 int i = first + k;
@@ -2567,13 +2587,14 @@ void draw_overlay(float density)
                 hostos::Rect r = toggle_rect(i);
                 if (r.w <= 0 || r.h <= 0) continue;
                 if (toggles[i].on) fill_box(r, 200, 30, 20, 210);
-                fill_box(hostos::Rect{r.x, r.y, 1.5 * upp, r.h}, 230, 200, 60, 120);
+                fill_box(hostos::Rect{r.x, r.y + r.h - 1.5 * upp, r.w, 1.5 * upp}, 230, 200, 60, 120);
                 SDL_Texture *tex = ribbon_icon_textures[i];
                 if (!tex) {
                     draw_text(r, toggles[i].label);
                     continue;
                 }
-                float icon = (float)(SDL_min(r.w, r.h) * 0.72 * density);
+                // 24-point icons in the 26-point cells (less when a short screen shrank them).
+                float icon = (float)(SDL_min(24.0 * upp, SDL_min(r.w, r.h) - 2 * upp) * density);
                 SDL_SetTextureColorMod(tex, toggles[i].on ? 255 : 178, toggles[i].on ? 255 : 178, toggles[i].on ? 255 : 178);
                 SDL_FRect dst = {(float)(r.x + r.w / 2) * density - icon / 2,
                                  (float)(r.y + r.h / 2) * density - icon / 2, icon, icon};
@@ -2584,7 +2605,7 @@ void draw_overlay(float density)
             if (mode_on) fill_box(ribbon_handle, 200, 30, 20, 210);
             else fill_box(ribbon_handle, 0, 0, 0, 150);
             border_box(ribbon_handle);
-            draw_text(ribbon_handle, ">>");
+            draw_text(ribbon_handle, "^");
             if (mode_on)
                 fill_box(hostos::Rect{ribbon_handle.x + ribbon_handle.w - 12 * upp, ribbon_handle.y + 4 * upp, 8 * upp, 8 * upp},
                          230, 200, 60, 255);
