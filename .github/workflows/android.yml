@@ -71,7 +71,8 @@ jobs:
           fi
           ls "$ANDROID_HOME/platforms/"
           if [[ -n "$NDK" ]]; then
-            echo "ANDROID_NDK_HOME=$ANDROID_HOME/$NDK" >> "$GITHUB_ENV"
+            # The package is named ndk;<version> but installed at ndk/<version> (no semicolon).
+            echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK#ndk;}" >> "$GITHUB_ENV"
           fi
           sdkmanager --list_installed
 
