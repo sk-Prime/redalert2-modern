@@ -1,7 +1,7 @@
 # Android APK build (this repo builds for Android only; the Ubuntu runner is just the build host).
 #
-# Debug-signed APKs (both games, and Red Alert 2 alone) are built on every run and uploaded as
-# artifacts. The release-signed APK (packaging/make_release_android.sh) additionally needs the
+# Debug-signed APKs (both games; the Red Alert 2 alone build is commented out below for now) are
+# built on every run and uploaded as artifacts. The release-signed APK (packaging/make_release_android.sh) additionally needs the
 # repository secrets RA2_ANDROID_KEYSTORE_BASE64 (base64 of the PKCS#12 keystore, alias ra2),
 # RA2_ANDROID_KEYSTORE_PASS (its password) and RA2_ANDROID_CERT_SHA256 (SHA-256 of its certificate);
 # without them the release step warns and skips. It runs only on v* tags or a manual dispatch with
@@ -109,15 +109,16 @@ jobs:
           path: build/android-one/RA2YR.apk
           if-no-files-found: error
 
-      - name: Build Red Alert 2 alone (RA2.apk)
-        run: ./build.sh android --ra2
-
-      - name: Upload RA2.apk
-        uses: actions/upload-artifact@v4
-        with:
-          name: RA2-android-arm64-debug
-          path: build/android/RA2.apk
-          if-no-files-found: error
+      # RA2-alone build commented out for now (both-games RA2YR.apk only); uncomment to restore.
+      # - name: Build Red Alert 2 alone (RA2.apk)
+      #   run: ./build.sh android --ra2
+      #
+      # - name: Upload RA2.apk
+      #   uses: actions/upload-artifact@v4
+      #   with:
+      #     name: RA2-android-arm64-debug
+      #     path: build/android/RA2.apk
+      #     if-no-files-found: error
 
       - name: Prepare release signing (tag or manual release only)
         id: release
