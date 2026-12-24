@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -50,13 +50,26 @@ jobs:
           echo "ANDROID_HOME=${ANDROID_HOME:-} ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-}"
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
           LIST=$(sdkmanager --list 2>/dev/null || true)
+          # API 37 ships as minor-versioned platform packages (platforms;android-37.0, .1, .2, ...);
+          # there is no plain platforms;android-37. Take the highest stable minor (no -beta/-ext).
+          PLAT=$(printf '%s\n' "$LIST" | grep -E '^[[:space:]]*platforms;android-37\.[0-9]+[[:space:]]' | sort -Vu | tail -1 | awk '{print $1}' || true)
+          [[ -n "$PLAT" ]] || { echo "::error::no platforms;android-37.x package found in sdkmanager --list"; printf '%s\n' "$LIST" | grep -oE 'platforms;android-[0-9.]+' | sort -Vu | tail -20; exit 1; }
           BT=$(printf '%s\n' "$LIST" | grep -oE 'build-tools;37\.[0-9]+\.[0-9]+' | sort -Vu | tail -1 || true)
           NDK=$(printf '%s\n' "$LIST" | grep -oE 'ndk;[0-9]+\.[0-9]+\.[0-9]+' | sort -Vu | tail -1 || true)
-          echo "build-tools=${BT:-<none found>} ndk=${NDK:-<none found>}"
-          pkgs=("platforms;android-37" "platform-tools")
+          echo "platform=${PLAT} build-tools=${BT:-<none found>} ndk=${NDK:-<none found>}"
+          pkgs=("$PLAT" "platform-tools")
           [[ -n "$BT" ]] && pkgs+=("$BT")
           [[ -n "$NDK" ]] && pkgs+=("$NDK")
           sdkmanager "${pkgs[@]}"
+          # AGP with compileSdk = 37 looks for platforms/android-37, but sdkmanager installed
+          # platforms/android-37.x. Link the plain name to the installed minor (harmless if AGP
+          # already resolves minor platforms itself).
+          PLATDIR="${PLAT#platforms;}"
+          if [[ -d "$ANDROID_HOME/platforms/$PLATDIR" && ! -e "$ANDROID_HOME/platforms/android-37" ]]; then
+            ln -s "$PLATDIR" "$ANDROID_HOME/platforms/android-37"
+            echo "linked platforms/android-37 -> $PLATDIR"
+          fi
+          ls "$ANDROID_HOME/platforms/"
           if [[ -n "$NDK" ]]; then
             echo "ANDROID_NDK_HOME=$ANDROID_HOME/$NDK" >> "$GITHUB_ENV"
           fi
