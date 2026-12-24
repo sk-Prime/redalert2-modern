@@ -126,6 +126,7 @@ file's upstream URL at a pinned commit and its SHA-256 (checked by `tools/check_
 | Oxanium Bold and SemiBold (`Oxanium-Bold.ttf`, `Oxanium-SemiBold.ttf`) | github.com/sevmeyer/oxanium, commit a8f39e0, `fonts/ttf` | SIL Open Font License 1.1 (`vendor/launcher-assets/Oxanium-OFL.txt`, upstream `OFL.txt`) | the launcher's display text |
 | IBM Plex Sans Regular and IBM Plex Mono Regular | github.com/IBM/plex, commit ba3013d, `packages/plex-sans` and `packages/plex-mono` | SIL Open Font License 1.1, Reserved Font Name "Plex" (`vendor/launcher-assets/IBMPlex-OFL.txt`, upstream `LICENSE.txt`) | the launcher's other text and the game folder's path |
 | stb_truetype.h 1.28 | github.com/nothings/stb, commit 2186693 | public domain (Unlicense), or MIT: its own end notice; used under the public-domain alternative | rasterising the fonts (compiled into `platform/sdl/launcher_text.cpp`) |
+| stb_image.h 2.34 | github.com/nothings/stb, commit 2186693 | public domain, or MIT: its own licence notice; used under the public-domain alternative | decoding the touch ribbon's built-in PNG icons (compiled into `platform/sdl/host.cpp`) |
 
 The four font files are built, unmodified (no subsetting or renaming), into the combined app's executable
 (`platform/sdl/launcher_fonts.c`, C23 `#embed`); the OFL allows bundling them with software, and every app carries

@@ -18,6 +18,21 @@
 #include "host_os.hpp"
 #include "touch.hpp"
 
+// stb_image (vendor/launcher-assets/stb_image.h, public domain/MIT; THIRD_PARTY.md): decodes
+// the ribbon's built-in PNG icons (ribbon_icons.c) once, into SDL textures. This file is its
+// only TU.
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_STATIC
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunused-function"
+#pragma clang diagnostic ignored "-Wsign-compare"
+#endif
+#include "../../vendor/launcher-assets/stb_image.h"
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
+
 namespace ra2port { void set_key_state(int vk, bool down); }
 void ra2_enhancements_start();   // platform/sdl/enhancements.cpp
 bool ra2_enh_sidebar_split(int picture_height, double *ratio);   // platform/sdl/enhancements.cpp
@@ -264,9 +279,9 @@ bool menu_like();                 // a menu, or a scenario's loading screen, is 
 bool dialog_box_shown(int *w, int *h);
 
 // The touch controls (Scout1248): on where the screen is touched (iOS; Linux from its first touch,
-// touch_at_first_touch), or with RA2_NATIVE_TOUCH_UI=1 (tests). A two-column ribbon of toggles at the usable part's
-// left edge (columns, not one column: one column of 44-point buttons ran off the bottom of a
-// landscape phone, over the command bar; the ribbon's rects stop above it, layout_ribbon):
+// touch_at_first_touch), or with RA2_NATIVE_TOUCH_UI=1 (tests). A ribbon of toggles along the usable part's
+// top edge, expanding sideways from its toggle cell (a vertical column of 44-point buttons ran
+// off the bottom of a landscape phone; a top row cannot reach the command bar, layout_ribbon):
 // force fire (Ctrl), force move (Alt), add to the selection (Shift) stay held while on;
 // attack-move (Ctrl and Shift held together, the original's keyboard form:
 // Unknown_Can_Force_Order 0x006F6670 reads 0x00A40BAC and 0x00A40BB4, Options +0x94
@@ -311,10 +326,11 @@ constexpr int kToggleCount = 10, kFireToggle = 0, kMoveToggle = 1, kAddToggle = 
 // The floating buttons, as the input script's "toolbar ITEM" and RA2_NATIVE_TOOLBAR_TAPS name
 // them: -2 Skip (lane I), -3 Keys (lane C10).
 constexpr int kSkipButton = -2, kKeysButton = -3;
-// The drawn ribbon's header/handle (never an item of toggles[], so the items' script numbers
-// above stay): the header row of the expanded panel, the ">>" handle when collapsed. Tapping
-// either flips ribbon_open; the choice is kept for the session, across screens (show_controls
-// does not reset it). The iOS glass toolbar has its own "…" toggle and never uses this.
+// The drawn ribbon's toggle cell (never an item of toggles[], so the items' script numbers
+// above stay): the strip's first cell when open ("<"), the whole strip (">>" handle) when
+// collapsed. Tapping it flips ribbon_open; the choice is kept for the session, across screens
+// (show_controls does not reset it). The iOS glass toolbar has its own "…" toggle and never
+// uses this.
 constexpr int kRibbonButton = -4;
 bool ribbon_open = true;
 // The ribbon's rects in window points, made by layout_ribbon() at the end of update_layout()
@@ -322,6 +338,19 @@ bool ribbon_open = true;
 // hit-testing read these as they stand. Zero-size until the first layout (nothing to hit).
 hostos::Rect ribbon_panel = {0, 0, 0, 0}, ribbon_header = {0, 0, 0, 0}, ribbon_handle = {0, 0, 0, 0};
 hostos::Rect ribbon_buttons[kToggleCount] = {};
+// The ribbon's icons (ribbon_icons.c: artworks/ribbon-icons/*.png built in, in toggles[] order),
+// decoded once into textures by load_ribbon_icons() at their first drawing; a failed decode
+// leaves that button's texture null and it draws its text label instead.
+extern "C" {
+extern const unsigned char ra2_ribbon_icon_fire[], ra2_ribbon_icon_move[], ra2_ribbon_icon_add[],
+    ra2_ribbon_icon_amove[], ra2_ribbon_icon_guard[], ra2_ribbon_icon_keys[], ra2_ribbon_icon_esc[],
+    ra2_ribbon_icon_stop[], ra2_ribbon_icon_scatter[], ra2_ribbon_icon_base[];
+extern const unsigned int ra2_ribbon_icon_fire_size, ra2_ribbon_icon_move_size, ra2_ribbon_icon_add_size,
+    ra2_ribbon_icon_amove_size, ra2_ribbon_icon_guard_size, ra2_ribbon_icon_keys_size, ra2_ribbon_icon_esc_size,
+    ra2_ribbon_icon_stop_size, ra2_ribbon_icon_scatter_size, ra2_ribbon_icon_base_size;
+}
+SDL_Texture *ribbon_icon_textures[kToggleCount] = {};
+bool ribbon_icons_tried = false;
 // Which touch controls are shown (lane C10): the toolbar in play (a game frame ran, no dialog
 // up, no movie), the Keys button in the menus (a dialog up, in play too: Options, save
 // descriptions), the Skip button during a cutscene, nothing otherwise (start-up, loading).
@@ -950,56 +979,69 @@ hostos::Rect keys_rect()
     }
     return hostos::Rect{usable.x + margin, usable.y + margin, left >= wide + 2 * margin ? wide : bar, bar};
 }
-// The toggles' places in window points (the Mac's drawn controls, tests): a two-column ribbon
-// at the usable part's left edge in play; the floating Skip button at its top right, Keys at its top
-// left (keys_rect; never shown with the toolbar). The ribbon's rects are made by layout_ribbon()
-// at the end of update_layout() (not here, not per frame): the panel fits above the command bar
-// (the picture's bottom rows: under the tactical area, game_to_window of its bottom edge), with
-// an 8-point gap, shrinking its rows to fit down to a floor; a row that still would not fit is
-// left empty (never drawn, never hit). Collapsed, only the handle at the panel's top-left corner
-// is there (the header row when open).
+// The toggles' places in window points (the Mac's drawn controls, tests): a ribbon strip along
+// the usable part's top edge in play, like the command bar at its bottom; the floating Skip
+// button at its top right, Keys at its top left in the menus (keys_rect; never shown with the
+// toolbar). The strip's first cell is the toggle (kRibbonButton); the items follow it in
+// toggles[] order, expanding sideways. The rects are made by layout_ribbon() at the end of
+// update_layout() (not here, not per frame): cells are as wide as fit the usable width (46
+// points at most; a landscape usable area is wider than 11 cells even at the folded cutoff of
+// 480 points, and below that the game is paused with the folded note anyway).
 // The Keys controls are not shown with touch_auto (lane L13: no on-screen keyboard to raise);
 // turning touch_auto on sets layout_dirty, so the ribbon is laid out again without it.
 bool keys_hidden(int i) { return touch_auto && (i == kKeysToggle || i == kKeysButton); }
 void layout_ribbon()
 {
     const double k = units_per_point();
-    const double edge = 6 * k, pad = 6 * k, gap = 6 * k, header_h = 36 * k;
-    double limit = usable.y + usable.h;                     // the bottom the ribbon must stay above
-    if (picture.h > 0) limit = SDL_min(limit, picture.y + picture.h);
-    int full[4];
-    if (ra2_enh_tactical_rect(full)) {
-        float wx = 0, wy = 0;
-        game_to_window(0, (float)(full[1] + full[3]), &wx, &wy);   // the command bar's top edge
-        if (wy > usable.y) limit = SDL_min(limit, (double)wy);
-    }
-    limit -= 8 * k;
+    const double edge = 6 * k, cell_h = 48 * k;
     int visible[kToggleCount], nvis = 0;
     for (int i = 0; i < kToggleCount; ++i)
         if (!keys_hidden(i)) visible[nvis++] = i;
-    int rows = SDL_max(1, (nvis + 1) / 2);
-    double col_w = 62 * k, panel_w = 2 * pad + 2 * col_w + gap;
-    double max_w = usable.w - 2 * edge;
-    if (panel_w > max_w) {
-        col_w = SDL_max(44 * k, (max_w - 2 * pad - gap) / 2);
-        panel_w = 2 * pad + 2 * col_w + gap;
-    }
+    int cells = nvis + 1;                                   // the toggle cell, then the items
+    double avail_w = usable.w - 2 * edge;
+    double cell_w = SDL_min(46 * k, avail_w / cells);
     double panel_x = usable.x + edge, panel_y = usable.y + edge;
-    double avail_h = limit - (panel_y + header_h + pad) - pad;
-    double row_h = SDL_clamp((avail_h - (rows - 1) * gap) / rows, 30 * k, 42 * k);
-    double panel_h = header_h + pad + rows * row_h + (rows - 1) * gap + pad;
-    ribbon_panel = hostos::Rect{panel_x, panel_y, panel_w, panel_h};
-    ribbon_header = hostos::Rect{panel_x, panel_y, panel_w, header_h};
-    ribbon_handle = hostos::Rect{panel_x, panel_y, 44 * k, 44 * k};
+    ribbon_panel = hostos::Rect{panel_x, panel_y, cells * cell_w, cell_h};
+    ribbon_header = hostos::Rect{panel_x, panel_y, cell_w, cell_h};
+    ribbon_handle = ribbon_header;                          // collapsed: that one cell alone
     for (int i = 0; i < kToggleCount; ++i) ribbon_buttons[i] = hostos::Rect{0, 0, 0, 0};
-    for (int slot = 0; slot < nvis; ++slot) {
-        double x = panel_x + pad + (slot % 2) * (col_w + gap);
-        double y = panel_y + header_h + pad + (slot / 2) * (row_h + gap);
-        if (y + row_h <= limit)
-            ribbon_buttons[visible[slot]] = hostos::Rect{x, y, col_w, row_h};
+    for (int slot = 0; slot < nvis; ++slot)
+        ribbon_buttons[visible[slot]] =
+            hostos::Rect{panel_x + (slot + 1) * cell_w, panel_y, cell_w, cell_h};
+    log_layout("host: layout: ribbon strip %.0f,%.0f %.0fx%.0f, cells %.0f points x %d\n",
+               panel_x, panel_y, cells * cell_w, cell_h, cell_w, cells);
+}
+// The ribbon's icons decoded to textures (once, at their first drawing: the renderer is there).
+// Nearest scaling keeps the pixel art crisp at button size. A failed decode leaves the texture
+// null; that button draws its label instead.
+void load_ribbon_icons()
+{
+    if (ribbon_icons_tried || !renderer) return;
+    ribbon_icons_tried = true;
+    static const unsigned char *const icons[kToggleCount] = {
+        ra2_ribbon_icon_fire, ra2_ribbon_icon_move, ra2_ribbon_icon_add, ra2_ribbon_icon_amove,
+        ra2_ribbon_icon_guard, ra2_ribbon_icon_keys, ra2_ribbon_icon_esc, ra2_ribbon_icon_stop,
+        ra2_ribbon_icon_scatter, ra2_ribbon_icon_base};
+    static const unsigned int sizes[kToggleCount] = {
+        ra2_ribbon_icon_fire_size, ra2_ribbon_icon_move_size, ra2_ribbon_icon_add_size, ra2_ribbon_icon_amove_size,
+        ra2_ribbon_icon_guard_size, ra2_ribbon_icon_keys_size, ra2_ribbon_icon_esc_size, ra2_ribbon_icon_stop_size,
+        ra2_ribbon_icon_scatter_size, ra2_ribbon_icon_base_size};
+    for (int i = 0; i < kToggleCount; ++i) {
+        int w = 0, h = 0;
+        unsigned char *pixels = stbi_load_from_memory(icons[i], (int)sizes[i], &w, &h, nullptr, 4);
+        if (!pixels) {
+            fprintf(stderr, "host: ribbon icon %s: %s\n", toggles[i].label, stbi_failure_reason());
+            continue;
+        }
+        SDL_Surface *surface = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32, pixels, w * 4);
+        ribbon_icon_textures[i] = surface ? SDL_CreateTextureFromSurface(renderer, surface) : nullptr;
+        if (surface) SDL_DestroySurface(surface);
+        stbi_image_free(pixels);
+        if (ribbon_icon_textures[i]) {
+            SDL_SetTextureScaleMode(ribbon_icon_textures[i], SDL_SCALEMODE_NEAREST);
+            SDL_SetTextureBlendMode(ribbon_icon_textures[i], SDL_BLENDMODE_BLEND);
+        }
     }
-    log_layout("host: layout: ribbon panel %.0f,%.0f %.0fx%.0f, rows %.0f points, bottom limit %.0f\n",
-               panel_x, panel_y, panel_w, panel_h, row_h, limit);
 }
 hostos::Rect toggle_rect(int i)
 {
@@ -2505,26 +2547,38 @@ void draw_overlay(float density)
         SDL_SetRenderScale(renderer, 1, 1);
     };
     if (controls == Controls::play) {
-        // The ribbon (layout_ribbon: rects as laid out): the panel and its header toggle always,
-        // the items only when open; collapsed, the handle alone, red with a gold dot while a
-        // mode is on, so a held Fire/Move/Add/A-Move is never invisible.
+        // The ribbon strip (layout_ribbon: rects as laid out), like the command bar at the
+        // picture's bottom: the toggle cell first, then the items' icons expanding sideways;
+        // collapsed, the toggle cell alone, red with a gold dot while a mode is on, so a held
+        // Fire/Move/Add/A-Move is never invisible. The icons are coloured pixel art: they keep
+        // their colours (a neutral gray modulation dims the inactive ones, hues preserved);
+        // active is the red cell fill. A button whose icon failed to decode draws its label.
+        load_ribbon_icons();
         bool mode_on = toggles[kFireToggle].on || toggles[kMoveToggle].on || toggles[kAddToggle].on || toggles[kAttackMove].on;
         if (ribbon_open && ribbon_panel.w > 0) {
             fill_box(ribbon_panel, 0, 0, 0, 170);
             border_box(ribbon_panel);
-            fill_box(hostos::Rect{ribbon_header.x, ribbon_header.y + ribbon_header.h - 1.5 * upp, ribbon_header.w, 1.5 * upp},
-                     230, 200, 60, 200);
-            draw_text(ribbon_header, "TOUCH <");
+            fill_box(ribbon_header, 60, 64, 76, 190);
+            draw_text(ribbon_header, "<");
             int first = 0, count = shown_buttons(&first);
             for (int k = 0; k < count; ++k) {
                 int i = first + k;
                 if (keys_hidden(i)) continue;
                 hostos::Rect r = toggle_rect(i);
-                if (r.w <= 0 || r.h <= 0) continue;    // a row that did not fit above the command bar
+                if (r.w <= 0 || r.h <= 0) continue;
                 if (toggles[i].on) fill_box(r, 200, 30, 20, 210);
-                else fill_box(r, 45, 48, 58, 185);
-                border_box(r);
-                draw_text(r, toggles[i].label);
+                fill_box(hostos::Rect{r.x, r.y, 1.5 * upp, r.h}, 230, 200, 60, 120);
+                SDL_Texture *tex = ribbon_icon_textures[i];
+                if (!tex) {
+                    draw_text(r, toggles[i].label);
+                    continue;
+                }
+                float icon = (float)(SDL_min(r.w, r.h) * 0.72 * density);
+                SDL_SetTextureColorMod(tex, toggles[i].on ? 255 : 178, toggles[i].on ? 255 : 178, toggles[i].on ? 255 : 178);
+                SDL_FRect dst = {(float)(r.x + r.w / 2) * density - icon / 2,
+                                 (float)(r.y + r.h / 2) * density - icon / 2, icon, icon};
+                SDL_SetRenderScale(renderer, 1, 1);
+                SDL_RenderTexture(renderer, tex, nullptr, &dst);
             }
         } else if (ribbon_handle.w > 0) {
             if (mode_on) fill_box(ribbon_handle, 200, 30, 20, 210);

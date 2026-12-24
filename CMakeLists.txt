@@ -77,8 +77,13 @@ include(cmake/linux.cmake)
 # The SDL host (platform/sdl): window, input, touch, the app's setup and the Enhancements page, in its game mode
 # (RA2_NATIVE_GAME: the players' app mode, which asks for the user's game folder on first start).
 set(ra2_host_sources platform/sdl/main.cpp platform/sdl/host.cpp platform/sdl/touch.cpp platform/sdl/enhancements.cpp
-    platform/sdl/mod_import.cpp)
+    platform/sdl/mod_import.cpp platform/sdl/ribbon_icons.c)
 list(APPEND ra2_host_sources platform/android/host_android.cpp)   # lane A1: the host's Android services
+# The ribbon's icons (artworks/ribbon-icons/*.png) built into the host (ribbon_icons.c, C23 #embed,
+# as the launcher's fonts): found through --embed-dir.
+set_source_files_properties(platform/sdl/ribbon_icons.c PROPERTIES
+  COMPILE_OPTIONS "--embed-dir=${CMAKE_CURRENT_SOURCE_DIR}/artworks/ribbon-icons"
+  OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/artworks/ribbon-icons/fire.png;${CMAKE_CURRENT_SOURCE_DIR}/artworks/ribbon-icons/move.png;${CMAKE_CURRENT_SOURCE_DIR}/artworks/ribbon-icons/add.png;${CMAKE_CURRENT_SOURCE_DIR}/artworks/ribbon-icons/amove.png;${CMAKE_CURRENT_SOURCE_DIR}/artworks/ribbon-icons/guard.png;${CMAKE_CURRENT_SOURCE_DIR}/artworks/ribbon-icons/keys.png;${CMAKE_CURRENT_SOURCE_DIR}/artworks/ribbon-icons/esc.png;${CMAKE_CURRENT_SOURCE_DIR}/artworks/ribbon-icons/stop.png;${CMAKE_CURRENT_SOURCE_DIR}/artworks/ribbon-icons/scatter.png;${CMAKE_CURRENT_SOURCE_DIR}/artworks/ribbon-icons/base.png")
 
 # libarchive (vendor/libarchive, BSD-2-Clause, unchanged) on Android: mod import reads .rar (RAR4 and RAR5)
 # with it, and a .zip its own reader cannot (platform/sdl/mod_import.cpp). Only what reading those needs is built:
