@@ -315,15 +315,19 @@ bool system_toolbar = false;   // the iOS glass toolbar holds the toggles (hosto
 struct Toggle { const char *label; int vk; bool on; };
 Toggle toggles[] = {{"FIRE", 0x11, false}, {"MOVE", 0x12, false}, {"ADD", 0x10, false}, {"A-MOVE", 0, false},
                     {"GUARD", 0, false}, {"KEYS", 0, false}, {"ESC", 0, false},
-                    {"STOP", 0, false}, {"SCATTER", 0, false}, {"BASE", 0, false}};
+                    {"STOP", 0, false}, {"SCATTER", 0, false}, {"BASE", 0, false}, {"PC", 0, false}};
 // After Esc, so the input script's item numbers stay as they were: Stop, Scatter and Base
 // (CenterBase), run as the game's own commands by name (ra2_native_command), whatever key they are
 // bound to. Selecting, deselecting and deploying stay with the command bar (PR 11 review), and a
 // selection box with Enhancements > Long press time. Fire, Move and A-Move last for one tap on the
 // map with Enhancements > One-shot orders on (the default; release_modes; user: they stayed on
 // after use). Add always stays on, so several units can be added one tap at a time (PR 11 review).
-constexpr int kToggleCount = 10, kFireToggle = 0, kMoveToggle = 1, kAddToggle = 2, kAttackMove = 3, kGuardItem = 4,
-              kKeysToggle = 5, kEscItem = 6, kStopItem = 7, kScatterItem = 8, kBaseItem = 9;
+// PC (after Base, likewise appended so the numbers stay) is PC Mode (press_toggle): while on, a
+// pointer behaves exactly like a PC mouse (cursor shown, drags select instead of panning).
+// Off each session; the session's real-mouse detection (mouse_active) shows the cursor too.
+constexpr int kToggleCount = 11, kFireToggle = 0, kMoveToggle = 1, kAddToggle = 2, kAttackMove = 3, kGuardItem = 4,
+              kKeysToggle = 5, kEscItem = 6, kStopItem = 7, kScatterItem = 8, kBaseItem = 9, kPcToggle = 10;
+bool mouse_active = false;   // a real (non-touch, non-pen, non-scripted) mouse has been used (below)
 // The floating buttons, as the input script's "toolbar ITEM" and RA2_NATIVE_TOOLBAR_TAPS name
 // them: -2 Skip (lane I), -3 Keys (lane C10).
 constexpr int kSkipButton = -2, kKeysButton = -3;
@@ -345,10 +349,10 @@ hostos::Rect ribbon_buttons[kToggleCount] = {};
 extern "C" {
 extern const unsigned char ra2_ribbon_icon_fire[], ra2_ribbon_icon_move[], ra2_ribbon_icon_add[],
     ra2_ribbon_icon_amove[], ra2_ribbon_icon_guard[], ra2_ribbon_icon_keys[], ra2_ribbon_icon_esc[],
-    ra2_ribbon_icon_stop[], ra2_ribbon_icon_scatter[], ra2_ribbon_icon_base[];
+    ra2_ribbon_icon_stop[], ra2_ribbon_icon_scatter[], ra2_ribbon_icon_base[], ra2_ribbon_icon_pc[];
 extern const unsigned int ra2_ribbon_icon_fire_size, ra2_ribbon_icon_move_size, ra2_ribbon_icon_add_size,
     ra2_ribbon_icon_amove_size, ra2_ribbon_icon_guard_size, ra2_ribbon_icon_keys_size, ra2_ribbon_icon_esc_size,
-    ra2_ribbon_icon_stop_size, ra2_ribbon_icon_scatter_size, ra2_ribbon_icon_base_size;
+    ra2_ribbon_icon_stop_size, ra2_ribbon_icon_scatter_size, ra2_ribbon_icon_base_size, ra2_ribbon_icon_pc_size;
 }
 SDL_Texture *ribbon_icon_textures[kToggleCount] = {};
 bool ribbon_icons_tried = false;
@@ -369,6 +373,7 @@ bool keys_dismissed = false;
 uintptr_t top_dialog = 0;      // the topmost dialog last seen (a change is a screen change)
 SDL_TouchID const script_touch = 0x5C5D;   // scripted fingers: coordinates in game pixels
 SDL_FingerID toggle_finger = 0;            // the finger that pressed a toggle (its gesture is the toggle's)
+bool ribbon_mouse_down = false;            // a mouse press that began on the ribbon (its release is the ribbon's too)
 Uint32 const kScriptedToolbar = SDL_EVENT_USER + 0x5C;   // input script "toolbar ITEM" (never pushed to SDL)
 Uint32 const kScriptedZoom = SDL_EVENT_USER + 0x5D;      // input script "zoom FACTOR X Y" (lane C16)
 Uint32 const kScriptedMapCheck = SDL_EVENT_USER + 0x5E;  // input script "mapcheck" (lane C16)
@@ -775,7 +780,8 @@ void update_layout()
             {"plus.square.on.square", "Add"}, {"target", "A-Move"},
             {"shield", "Guard"},
             {"keyboard", "Keys"}, {"escape", "Esc"},
-            {"stop.circle", "Stop"}, {"arrow.up.left.and.arrow.down.right", "Scatter"}, {"house", "Base"}};
+            {"stop.circle", "Stop"}, {"arrow.up.left.and.arrow.down.right", "Scatter"}, {"house", "Base"},
+            {"cursorarrow", "PC"}};
         system_toolbar = hostos::toolbar_create(native, items, kToggleCount, toolbar_tapped);
         if (system_toolbar) hostos::skip_button_create(native, press_escape);
         if (system_toolbar) hostos::pencil_squeeze_watch(native, pencil_squeezed);
@@ -1040,11 +1046,11 @@ void load_ribbon_icons()
     static const unsigned char *const icons[kToggleCount] = {
         ra2_ribbon_icon_fire, ra2_ribbon_icon_move, ra2_ribbon_icon_add, ra2_ribbon_icon_amove,
         ra2_ribbon_icon_guard, ra2_ribbon_icon_keys, ra2_ribbon_icon_esc, ra2_ribbon_icon_stop,
-        ra2_ribbon_icon_scatter, ra2_ribbon_icon_base};
+        ra2_ribbon_icon_scatter, ra2_ribbon_icon_base, ra2_ribbon_icon_pc};
     static const unsigned int sizes[kToggleCount] = {
         ra2_ribbon_icon_fire_size, ra2_ribbon_icon_move_size, ra2_ribbon_icon_add_size, ra2_ribbon_icon_amove_size,
         ra2_ribbon_icon_guard_size, ra2_ribbon_icon_keys_size, ra2_ribbon_icon_esc_size, ra2_ribbon_icon_stop_size,
-        ra2_ribbon_icon_scatter_size, ra2_ribbon_icon_base_size};
+        ra2_ribbon_icon_scatter_size, ra2_ribbon_icon_base_size, ra2_ribbon_icon_pc_size};
     for (int i = 0; i < kToggleCount; ++i) {
         int w = 0, h = 0;
         unsigned char *pixels = stbi_load_from_memory(icons[i], (int)sizes[i], &w, &h, nullptr, 4);
@@ -1323,7 +1329,7 @@ void mouse_move(float x, float y)
 // still scroll), so a deliberate edge scroll is only lost by a pointer pushed past a window's edge.
 void hold_cursor_off_edges(const char *why)
 {
-    if ((touch_ui && !touch_auto) || tex_w < 3 || tex_h < 3 || !ra2port::main_window()) return;
+    if ((touch_ui && !touch_auto && !mouse_active && !toggles[kPcToggle].on) || tex_w < 3 || tex_h < 3 || !ra2port::main_window()) return;
     float x = SDL_clamp(pointer_x, 1.0f, (float)(tex_w - 2)), y = SDL_clamp(pointer_y, 1.0f, (float)(tex_h - 2));
     if (x == pointer_x && y == pointer_y) return;
     fprintf(stderr, "host: %s: the game's cursor held off the edge (%.0f,%.0f to %.0f,%.0f)\n", why, pointer_x, pointer_y, x, y);
@@ -1869,6 +1875,15 @@ void press_toggle(int i)
         queue_command("ScatterObject");
     } else if (i == kBaseItem) {
         queue_command("CenterBase");
+    } else if (i == kPcToggle) {
+        // PC Mode: a pointer behaves exactly like a PC mouse. The cursor shows (the pump stops
+        // hiding the game's, below) and mouse input stops generating touch gestures, so a
+        // mouse drag is the game's selection box, not the touch path's pan. Fingers still
+        // work as touches. The hint is restored when PC Mode goes off.
+        t.on = !t.on;
+        SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, t.on ? "0" : "1");
+        if (t.on) SDL_ShowCursor();
+        fprintf(stderr, "host: pc mode %s (mouse-to-touch events %s)\n", t.on ? "on" : "off", t.on ? "off" : "on");
     } else if (i == kAttackMove) {
         set_attack_move(!t.on);
         return;
@@ -2052,6 +2067,22 @@ void finger_event(SDL_TouchFingerEvent const &f, Uint32 type)
                 direct ? "the touch screen" : "the input script", name ? " " : "", name ? name : "");
         layout_dirty = true;
         layout_ribbon();   // this touch is already the controls': no Keys slot in the ribbon from here on
+    }
+    if (!scripted && type == SDL_EVENT_FINGER_DOWN) {
+        // PC Mode diagnostic (once): how this host's pointer devices arrive (a USB mouse that
+        // reaches SDL only as a touch device shows here: type and name in the log).
+        static bool pc_finger_logged = false;
+        if (toggles[kPcToggle].on && !pc_finger_logged) {
+            pc_finger_logged = true;
+            const char *name = SDL_GetTouchDeviceName(f.touchID);
+            fprintf(stderr, "host: pc mode: finger from touch %lld (device type %d, %s)\n",
+                    (long long)f.touchID, (int)SDL_GetTouchDeviceType(f.touchID), name ? name : "?");
+        }
+        // A finger takes over from an auto-detected mouse (PC Mode itself stays on).
+        if (direct && mouse_active) {
+            mouse_active = false;
+            fprintf(stderr, "host: touch takes over: mouse pointer off\n");
+        }
     }
     if (!scripted && (!touch_ui || !direct)) return;
     if (direct) count_direct_finger(f, type);
@@ -2254,10 +2285,31 @@ void pump_events()
             }
             if (input && !ours) continue;
         }
+        // A real mouse (a USB/OTG or Bluetooth mouse on a touch host; on Android its events
+        // arrive beside the touches'): the first one shows the game's cursor like a PC's (the
+        // hide call in the pump tick stands down while mouse_active). Touch-emulated mouse
+        // events (which == SDL_TOUCH_MOUSEID) and the pen are not a mouse pointer here.
+        if (!scripted && (e.type == SDL_EVENT_MOUSE_MOTION || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                          e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_MOUSE_WHEEL)) {
+            SDL_MouseID which = e.type == SDL_EVENT_MOUSE_MOTION ? e.motion.which
+                              : e.type == SDL_EVENT_MOUSE_WHEEL ? e.wheel.which : e.button.which;
+            if (which != SDL_TOUCH_MOUSEID && which != SDL_PEN_MOUSEID && !mouse_active) {
+                mouse_active = true;
+                SDL_ShowCursor();
+                fprintf(stderr, "host: mouse pointer active (device %d, event %u): cursor shown\n", (int)which, e.type);
+            }
+        }
         if (renderer && !scripted) convert_event(e);
         switch (e.type) {
         case SDL_EVENT_QUIT:
             quit();
+            break;
+        case SDL_EVENT_MOUSE_ADDED:
+            fprintf(stderr, "host: mouse device %d added\n", (int)e.mdevice.which);
+            break;
+        case SDL_EVENT_MOUSE_REMOVED:
+            fprintf(stderr, "host: mouse device %d removed\n", (int)e.mdevice.which);
+            if (mouse_active && !toggles[kPcToggle].on) mouse_active = false;
             break;
         case SDL_EVENT_RENDER_TARGETS_RESET: case SDL_EVENT_RENDER_DEVICE_RESET:
             // SDL reset the renderer's device -- its own description of the second is "the device has
@@ -2335,6 +2387,24 @@ void pump_events()
             if (!scripted && mouse_from_touch(e)) break;
             clamp_to_picture(e.button.x, e.button.y);
             if (e.button.button != SDL_BUTTON_LEFT && e.button.button != SDL_BUTTON_RIGHT) break;
+            // A mouse press on the ribbon is the button's, not the map's under it (as a finger's
+            // is, finger_event): only the drawn ribbon's (toggle_at is -1 with the glass toolbar).
+            if (!scripted && e.button.which != SDL_PEN_MOUSEID && touch_ui && !system_toolbar) {
+                float wx = 0, wy = 0;
+                game_to_window(e.button.x, e.button.y, &wx, &wy);
+                int hit = toggle_at(wx, wy);
+                if (hit != -1) {
+                    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                        toolbar_tapped(hit);
+                        ribbon_mouse_down = true;
+                    }
+                    break;
+                }
+                if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && ribbon_mouse_down) {
+                    ribbon_mouse_down = false;
+                    break;
+                }
+            }
             if (e.button.which == SDL_PEN_MOUSEID) {
                 hold_pen_off_edges(e.button.x, e.button.y);
                 if (pen_scroll_event(e.type, e.button.button, e.button.x, e.button.y)) break;
@@ -2448,7 +2518,7 @@ void pump_events()
     forget_lost_fingers();
     touch_moves_due();
     static const bool keep_cursor = getenv("RA2_NATIVE_TOUCH_CURSOR") != nullptr;
-    if (touch_ui && !touch_auto && !keep_cursor) ra2_native_hide_game_cursor();     // touch_auto: the mouse's too (lane L13)
+    if (touch_ui && !touch_auto && !mouse_active && !toggles[kPcToggle].on && !keep_cursor) ra2_native_hide_game_cursor();     // touch_auto: the mouse's too (lane L13)
     if (render_scale > 1) {
         // A render scale above 1 (lane C16): the layout of a dialog in play follows the dialog on top.
         // (its handle, rectangle and visible controls: the menu's screens change them).
@@ -2574,7 +2644,7 @@ void draw_overlay(float density)
         // inactive ones, hues preserved); active is the red cell fill. A button whose icon
         // failed to decode draws its label (shrunk to the cell by draw_text's own scaling).
         load_ribbon_icons();
-        bool mode_on = toggles[kFireToggle].on || toggles[kMoveToggle].on || toggles[kAddToggle].on || toggles[kAttackMove].on;
+        bool mode_on = toggles[kFireToggle].on || toggles[kMoveToggle].on || toggles[kAddToggle].on || toggles[kAttackMove].on || toggles[kPcToggle].on;
         if (ribbon_open && ribbon_panel.w > 0) {
             fill_box(ribbon_panel, 0, 0, 0, 170);
             border_box(ribbon_panel);

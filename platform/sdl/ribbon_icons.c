@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * The touch ribbon's icons (the player's artwork in artworks/ribbon-icons, 128x128 RGBA PNGs with
  * transparent backgrounds), built into the host from that folder (--embed-dir, CMakeLists.txt), in
- * the toggles' order in host.cpp (FIRE, MOVE, ADD, A-MOVE, GUARD, KEYS, ESC, STOP, SCATTER, BASE).
+ * the toggles' order in host.cpp (FIRE, MOVE, ADD, A-MOVE, GUARD, KEYS, ESC, STOP, SCATTER, BASE, PC).
  * C23 #embed, as launcher_fonts.c. Decoded once by host.cpp (stb_image) into SDL textures. */
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wc23-extensions"
@@ -37,6 +37,9 @@ const unsigned char ra2_ribbon_icon_scatter[] = {
 const unsigned char ra2_ribbon_icon_base[] = {
 #embed "base.png"
 };
+const unsigned char ra2_ribbon_icon_pc[] = {
+#embed "pc.png"
+};
 const unsigned int ra2_ribbon_icon_fire_size = sizeof ra2_ribbon_icon_fire;
 const unsigned int ra2_ribbon_icon_move_size = sizeof ra2_ribbon_icon_move;
 const unsigned int ra2_ribbon_icon_add_size = sizeof ra2_ribbon_icon_add;
@@ -47,3 +50,4 @@ const unsigned int ra2_ribbon_icon_esc_size = sizeof ra2_ribbon_icon_esc;
 const unsigned int ra2_ribbon_icon_stop_size = sizeof ra2_ribbon_icon_stop;
 const unsigned int ra2_ribbon_icon_scatter_size = sizeof ra2_ribbon_icon_scatter;
 const unsigned int ra2_ribbon_icon_base_size = sizeof ra2_ribbon_icon_base;
+const unsigned int ra2_ribbon_icon_pc_size = sizeof ra2_ribbon_icon_pc;
