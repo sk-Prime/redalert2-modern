@@ -17,7 +17,7 @@ address) or an address-suffixed name, and to its section through the target's se
     GEN/rb_unsourced_initialised.tsv (address, extent, names, the unit that references it) for the
     run-time load from the user's game.exe (as main's original_data.py, the next step).
 
-    python3 ra2/tools/ra2_data.py --gen build/mac/gen --undefined U.txt [--exe game.exe]
+    python3 ra2/tools/ra2_data.py --gen build/android-one/gen --undefined U.txt [--exe game.exe]
 """
 import argparse
 import bisect

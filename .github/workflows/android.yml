@@ -1,0 +1,140 @@
+# Android APK build (this repo builds for Android only; the Ubuntu runner is just the build host).
+#
+# Debug-signed APKs (both games, and Red Alert 2 alone) are built on every run and uploaded as
+# artifacts. The release-signed APK (packaging/make_release_android.sh) additionally needs the
+# repository secrets RA2_ANDROID_KEYSTORE_BASE64 (base64 of the PKCS#12 keystore, alias ra2),
+# RA2_ANDROID_KEYSTORE_PASS (its password) and RA2_ANDROID_CERT_SHA256 (SHA-256 of its certificate);
+# without them the release step warns and skips. It runs only on v* tags or a manual dispatch with
+# release=true.
+name: Android APK
+
+on:
+  push:
+    branches: [main, android-only]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Also build the release-signed APK (needs repository secrets)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK (cmdline-tools)
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Install SDK platform 37, build-tools and NDK
+        run: |
+          set -euo pipefail
+          echo "ANDROID_HOME=${ANDROID_HOME:-} ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-}"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          LIST=$(sdkmanager --list 2>/dev/null || true)
+          BT=$(printf '%s\n' "$LIST" | grep -oE 'build-tools;37\.[0-9]+\.[0-9]+' | sort -Vu | tail -1 || true)
+          NDK=$(printf '%s\n' "$LIST" | grep -oE 'ndk;[0-9]+\.[0-9]+\.[0-9]+' | sort -Vu | tail -1 || true)
+          echo "build-tools=${BT:-<none found>} ndk=${NDK:-<none found>}"
+          pkgs=("platforms;android-37" "platform-tools")
+          [[ -n "$BT" ]] && pkgs+=("$BT")
+          [[ -n "$NDK" ]] && pkgs+=("$NDK")
+          sdkmanager "${pkgs[@]}"
+          if [[ -n "$NDK" ]]; then
+            echo "ANDROID_NDK_HOME=$ANDROID_HOME/$NDK" >> "$GITHUB_ENV"
+          fi
+          sdkmanager --list_installed
+
+      - name: Set up Gradle 9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 'current'
+
+      - name: Check host tools
+        run: |
+          cmake --version | head -1
+          ninja --version
+          python3 --version
+          gradle --version | head -8
+
+      - name: Fetch SDL 3.4.2 source and llvm-mingw headers
+        run: |
+          set -euo pipefail
+          mkdir -p toolchains
+          curl -fsSL -o toolchains/SDL3-3.4.2.tar.gz \
+            https://github.com/libsdl-org/SDL/releases/download/release-3.4.2/SDL3-3.4.2.tar.gz
+          curl -fsSL -o toolchains/llvm-mingw.tar.xz \
+            https://github.com/mstorsjo/llvm-mingw/releases/download/20261020/llvm-mingw-20261020-ucrt-ubuntu-22.04-x86_64.tar.xz
+          tar -xJf toolchains/llvm-mingw.tar.xz -C toolchains
+          ls toolchains/
+
+      - name: Build both games (RA2YR.apk)
+        run: ./build.sh android
+
+      - name: Upload RA2YR.apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: RA2YR-android-arm64-debug
+          path: build/android-one/RA2YR.apk
+          if-no-files-found: error
+
+      - name: Build Red Alert 2 alone (RA2.apk)
+        run: ./build.sh android --ra2
+
+      - name: Upload RA2.apk
+        uses: actions/upload-artifact@v4
+        with:
+          name: RA2-android-arm64-debug
+          path: build/android/RA2.apk
+          if-no-files-found: error
+
+      - name: Prepare release signing (tag or manual release only)
+        id: release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release)
+        env:
+          KEYSTORE_B64: ${{ secrets.RA2_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.RA2_ANDROID_KEYSTORE_PASS }}
+        run: |
+          if [[ -z "${KEYSTORE_B64:-}" || -z "${KEYSTORE_PASS:-}" ]]; then
+            echo "::warning::Release secrets not set (RA2_ANDROID_KEYSTORE_BASE64 / RA2_ANDROID_KEYSTORE_PASS); skipping release-signed APK"
+            echo "have_key=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          printf '%s' "$KEYSTORE_PASS" > "$RUNNER_TEMP/keypass.txt"
+          echo "have_key=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build release-signed APK
+        if: steps.release.outputs.have_key == 'true'
+        env:
+          RA2_ANDROID_KEYSTORE: ${{ runner.temp }}/release.keystore
+          RA2_ANDROID_KEYSTORE_PASS: ${{ runner.temp }}/keypass.txt
+          RA2_ANDROID_CERT_SHA256: ${{ secrets.RA2_ANDROID_CERT_SHA256 }}
+        run: packaging/make_release_android.sh
+
+      - name: Upload release APK
+        if: steps.release.outputs.have_key == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: RA2-android-arm64-release
+          path: |
+            dist/RA2-android-arm64.apk
+            dist/SHA256SUMS-android.txt
+          if-no-files-found: error

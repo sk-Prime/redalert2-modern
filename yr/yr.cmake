@@ -3,8 +3,8 @@
 # docs/yr-port-notes.md). Built from the pinned ra2-decomp tree (vendor/ra2-decomp, with vendor/tibsun's headers)
 # through yr/tools (generated units with yr/fixups.json, the Win32/DirectX headers from the local llvm-mingw toolchain
 # rewritten for the VC6 widths), with this project's platform layer: the SDL3 host and the ra2_port seams. It uses none
-# of Red Alert 2's game code. Included by the top-level CMakeLists.txt with -DRA2_NATIVE_YR=ON (Mac and iOS; Windows,
-# lane Y13; x86_64 Linux, lane L8).
+# of Red Alert 2's game code. Included by the top-level CMakeLists.txt with -DRA2_NATIVE_YR=ON (Android: the ELF/Linux
+# lane on bionic, lane A1).
 # Unrecovered code and unsourced data link as traps and zero placeholders (tools/link_closure.py):
 # gen-yr/link_closure.json is the work queue.
 set(RA2_NATIVE_YR_GEN "${CMAKE_CURRENT_BINARY_DIR}/gen-yr")
@@ -32,38 +32,15 @@ set(RA2_NATIVE_YR_MINGW "${ra2_yr_mingw_first}" CACHE PATH "mingw-w64 headers (l
 if(NOT IS_DIRECTORY "${RA2_NATIVE_YR_MINGW}")
   message(FATAL_ERROR "RA2_NATIVE_YR: set RA2_LLVM_MINGW (or RA2_NATIVE_YR_MINGW to llvm-mingw's generic-w64-mingw32/include)")
 endif()
-# The x86_64 Windows build (lane Y13): the toolchain's own headers are the system headers, so the
-# rewritten Win32 headers are searched ahead of them (-isystem) and leave out every header the Mac's
-# SDK has (the C library's: the toolchain's own are used, as the Mac uses its SDK's).
+# The rewritten Win32 headers sit after the host's own: no host-header exclusions on Android/bionic, whose
+# headers the NDK toolchain provides.
 set(ra2_yr_sdk_args "")
-if(WIN32 AND CMAKE_HOST_APPLE)
-  execute_process(COMMAND xcrun --sdk macosx --show-sdk-path OUTPUT_VARIABLE ra2_yr_mac_sdk OUTPUT_STRIP_TRAILING_WHITESPACE)
-  if(NOT IS_DIRECTORY "${ra2_yr_mac_sdk}/usr/include")
-    message(FATAL_ERROR "RA2_NATIVE_YR (Windows): the macOS SDK (xcrun --sdk macosx) names the C library headers to leave out")
-  endif()
-  set(ra2_yr_sdk_args --host-headers "${ra2_yr_mac_sdk}/usr/include")
-elseif(WIN32)
-  # A Windows host (lane P42): no macOS SDK, so the tracked list of the headers it would have left out.
-  set(ra2_yr_sdk_args --host-headers "${CMAKE_CURRENT_SOURCE_DIR}/yr/data/host_c_headers.txt")
-endif()
 execute_process(
   COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/yr/tools/yr_sdk.py"
           --mingw "${RA2_NATIVE_YR_MINGW}" --out "${RA2_NATIVE_YR_GEN}/mingw" ${ra2_yr_sdk_args}
   RESULT_VARIABLE ra2_yr_rc)
 if(ra2_yr_rc)
   message(FATAL_ERROR "yr_sdk.py failed")
-endif()
-if(WIN32)
-  # The original-layout dumps' i686 side (tools/original_layouts.py) reads the headers as the Mac build rewrites them
-  # (the C library's own headers kept): a second tree beside the Windows build's, as ra2/tools/ra2_probe.py makes for
-  # the rebuild (lane P19: without it every YR i686 dump stopped at <sys/types.h> and the Windows game had 7 of 85 maps).
-  execute_process(
-    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/yr/tools/yr_sdk.py"
-            --mingw "${RA2_NATIVE_YR_MINGW}" --out "${RA2_NATIVE_YR_GEN}/mingw-i686"
-    RESULT_VARIABLE ra2_yr_rc)
-  if(ra2_yr_rc)
-    message(FATAL_ERROR "yr_sdk.py (mingw-i686) failed")
-  endif()
 endif()
 execute_process(
   COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/yr/tools/yr_units.py" --out "${RA2_NATIVE_YR_GEN}"
@@ -80,8 +57,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ra2_yr_appends}
 include("${RA2_NATIVE_YR_GEN}/units.cmake")
 file(GLOB ra2_yr_glue CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/yr/glue/*.cpp")
 set(ra2_yr_headers "SHELL:-idirafter ${RA2_NATIVE_YR_GEN}/mingw")
-if(WIN32 OR ra2_yr_linux)
-  # COFF spellings of the Mach-O assembler labels in the units and the glue (cmake/windows.cmake); the ELF spelling is
+if(ra2_yr_linux)
+  # COFF spellings of the Mach-O assembler labels in the units and the glue (cmake/linux.cmake); the ELF spelling is
   # the same (lane L8: no leading underscore).
   execute_process(
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/yr/tools/yr_coff.py"
@@ -92,13 +69,10 @@ if(WIN32 OR ra2_yr_linux)
   endif()
   include("${RA2_NATIVE_YR_GEN}/coff_units.cmake")
   if(NOT COMMAND ra2_windows_coff_sources)
-    message(FATAL_ERROR "RA2_NATIVE_YR (Linux): ra2_windows_coff_sources (cmake/windows.cmake) is not defined for this build")
+    message(FATAL_ERROR "RA2_NATIVE_YR (Android): ra2_windows_coff_sources (cmake/linux.cmake) is not defined for this build")
   endif()
   ra2_windows_coff_sources(ra2_yr_glue ${ra2_yr_glue})
   set(ra2_yr_glue_dir "${CMAKE_CURRENT_SOURCE_DIR}/yr/glue")   # the copies' "" includes
-  if(WIN32)
-    set(ra2_yr_headers "SHELL:-isystem ${RA2_NATIVE_YR_GEN}/mingw")
-  endif()
 endif()
 
 # The YR units: the RA2 tree's VC6 dialect options (ra2_dialect), the YR prelude, the generated
@@ -113,15 +87,6 @@ target_compile_options(yr_units_objs PRIVATE ${ra2_yr_dialect_options}
   # gives the repeats, so it goes in __DATA, where ld64 keeps the first.
   -fno-zero-initialized-in-bss)
 target_compile_definitions(yr_units_objs PRIVATE WIN32 _WIN32 __GNUC__=4 __GNUC_MINOR__=2 RA2_NATIVE_YR=1)
-if(WIN32)
-  target_compile_options(yr_units_objs BEFORE PRIVATE "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/yr/sdk/yr_win_first.h")
-endif()
-if(CMAKE_SYSTEM_NAME STREQUAL "iOS" OR WIN32)
-  # The iOS build (and the Windows build, lane Y13) has no build type (build-ios.command): the tree's asserts stay out, as in
-  # gamemd.exe (a release build) and the Mac Release build the skirmish tests run (lane Y7; with
-  # them, Assert_Failure was one more trap).
-  target_compile_definitions(yr_units_objs PRIVATE NDEBUG)
-endif()
 target_include_directories(yr_units_objs BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/yr/sdk"
   "${RA2_NATIVE_YR_GEN}/hdr" "${RA2_NATIVE_YR_GEN}/hdr/vqalib" ${ra2_yr_glue_dir})
 
@@ -130,23 +95,12 @@ add_library(yr_host_objs OBJECT ${ra2_host_sources})
 target_link_libraries(yr_host_objs PRIVATE SDL3::SDL3 ra2_port)
 target_compile_definitions(yr_host_objs PRIVATE RA2_NATIVE_GAME=1 RA2_NATIVE_YR=1)
 
-# How the link tools read the objects (lane Y13: COFF on Windows, read in the Mach-O spelling).
-if(WIN32)
-  set(ra2_yr_obj_args --target windows "--nm=${CMAKE_NM}")
-  set(ra2_yr_sys_args --target windows "--nm=${CMAKE_NM}" "--sysroot=${RA2_LLVM_MINGW}/x86_64-w64-mingw32")
-elseif(ra2_yr_linux)
-  # Lane L8: ELF objects, read in the Mach-O spelling as the Windows build's are (link_closure.py --target linux, lane
-  # L3); the system's exports are the ELF libraries the link takes (glibc, libstdc++, libgcc, zlib: found through the
-  # compiler's driver, --cxx) and the SDL3 given in --system-libs (the system's libSDL3.so unless CMakeLists.txt names
-  # another).
-  set(ra2_yr_obj_args --target linux "--nm=${CMAKE_NM}")
-  set(ra2_yr_sys_args --target linux "--nm=${CMAKE_NM}" "--cxx=${CMAKE_CXX_COMPILER}" ${RA2_LINUX_CLOSURE_ARGS})
-  if(NOT RA2_NATIVE_CLOSURE_SYSTEM_LIBS)
-    set(RA2_NATIVE_CLOSURE_SYSTEM_LIBS "$<TARGET_FILE:SDL3::SDL3>")
-  endif()
-else()
-  set(ra2_yr_obj_args "")
-  set(ra2_yr_sys_args "--sdk=${CMAKE_OSX_SYSROOT}" --frameworks ${ra2_closure_frameworks})
+# How the link tools read the objects (lane L8/A1: ELF objects, read in the Mach-O spelling as COFF's are;
+# link_closure.py --target linux with the Android closure args from cmake/linux.cmake).
+set(ra2_yr_obj_args --target linux "--nm=${CMAKE_NM}")
+set(ra2_yr_sys_args --target linux "--nm=${CMAKE_NM}" "--cxx=${CMAKE_CXX_COMPILER}" ${RA2_LINUX_CLOSURE_ARGS})
+if(NOT RA2_NATIVE_CLOSURE_SYSTEM_LIBS)
+  set(RA2_NATIVE_CLOSURE_SYSTEM_LIBS "$<TARGET_FILE:SDL3::SDL3>")
 endif()
 file(GENERATE OUTPUT "${RA2_NATIVE_YR_GEN}/link_inputs.txt"
      CONTENT "$<JOIN:$<TARGET_OBJECTS:yr_units_objs>;$<TARGET_FILE:ra2_port>,\n>\n")
@@ -203,70 +157,9 @@ if(RA2_ANDROID)
   add_library(yr-native SHARED $<TARGET_OBJECTS:yr_host_objs> $<TARGET_OBJECTS:yr_units_objs> $<TARGET_OBJECTS:yr_data_obj>
               "${RA2_NATIVE_YR_GEN}/link_closure.c")
   set_target_properties(yr-native PROPERTIES OUTPUT_NAME yr-native)
-else()
-add_executable(yr-native $<TARGET_OBJECTS:yr_host_objs> $<TARGET_OBJECTS:yr_units_objs> $<TARGET_OBJECTS:yr_data_obj>
-               "${RA2_NATIVE_YR_GEN}/link_closure.c")
 endif()
 target_link_libraries(yr-native PRIVATE SDL3::SDL3 ra2_port ${ra2_host_frameworks})
 target_compile_definitions(yr-native PRIVATE RA2_NATIVE_GAME=1 RA2_NATIVE_YR=1)
-if(WIN32)
-  # The x86_64 Windows build (lane Y13; cmake/windows.cmake as the RA2 game's): repeated definitions
-  # select-any (--allow-multiple-definition), the 8 MiB stack, the initialisers in link order, the
-  # icon; the address aliases are -alternatename directives in link_closure.c. The units' initialisers
-  # move to .yrini$m (defer_initializers.py), run by yr_host_glue.cpp once the data is loaded; the
-  # glue's too (their header constants call fastmath::atan on gamemd.exe's tables: before the load
-  # the tables are zero, and x86-64's conversion of the NaN gives an index far outside the table).
-  ra2_windows_game_link(yr-native)
-  set_target_properties(yr-native PROPERTIES OUTPUT_NAME yr-native)
-  add_custom_command(TARGET yr-native PRE_LINK
-    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/yr/tools/defer_initializers.py"
-            --inputs "${RA2_NATIVE_YR_GEN}/link_inputs.txt" --only /yr_units_objs.dir/
-    VERBATIM)
-  # YRNative.exe: the players' GUI-subsystem build of the same objects (as RA2Native.exe).
-  if(RA2_WINDOWS_GUI)
-    add_executable(YRNative WIN32 $<TARGET_OBJECTS:yr_host_objs> $<TARGET_OBJECTS:yr_units_objs> $<TARGET_OBJECTS:yr_data_obj>
-                   "${RA2_NATIVE_YR_GEN}/link_closure.c")
-    target_link_libraries(YRNative PRIVATE SDL3::SDL3 ra2_port)
-    target_compile_definitions(YRNative PRIVATE RA2_NATIVE_GAME=1 RA2_NATIVE_YR=1)
-    ra2_windows_game_link(YRNative)
-    add_dependencies(YRNative yr-native)   # after yr-native's PRE_LINK has moved the initialisers
-  endif()
-  # ctest yr-native-skirmish-smoke on the Windows build: the same route, yr-native.exe under Wine in a
-  # fresh prefix (cmake/windows.cmake RA2_NATIVE_WINE; skipped without Wine or the installed game).
-  set(RA2_NATIVE_YR_DATA_DIR "$ENV{RA2_NATIVE_YR_DATA_DIR}" CACHE PATH "Installed RA2 + Yuri's Revenge folder for the yr-native tests (read only)")
-  add_test(NAME yr-native-skirmish-smoke COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/yr/tests/yr_skirmish_smoke.py"
-           --binary $<TARGET_FILE:yr-native> --data-dir "${RA2_NATIVE_YR_DATA_DIR}"
-           --work "${CMAKE_CURRENT_BINARY_DIR}/yr-skirmish-smoke"
-           --wine-prefix "${CMAKE_CURRENT_BINARY_DIR}/wine/yr-smoke" --wine "${RA2_NATIVE_WINE}")
-  set_tests_properties(yr-native-skirmish-smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 420)
-  # yr-native-skirmish-score and yr-native-combat on the Windows build (lane YW): the Mac routes with
-  # yr-native.exe under Wine, each in a fresh prefix deleted after the run (yr/tests/yr_wine.py).
-  add_test(NAME yr-native-skirmish-score COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/yr/tests/yr_skirmish_score.py"
-           --binary $<TARGET_FILE:yr-native> --data-dir "${RA2_NATIVE_YR_DATA_DIR}"
-           --work "${CMAKE_CURRENT_BINARY_DIR}/yr-skirmish-score"
-           --wine-prefix "${CMAKE_CURRENT_BINARY_DIR}/wine/yr-score" --wine "${RA2_NATIVE_WINE}")
-  set_tests_properties(yr-native-skirmish-score PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
-  add_test(NAME yr-native-combat COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/yr/tests/yr_combat.py"
-           --binary $<TARGET_FILE:yr-native> --data-dir "${RA2_NATIVE_YR_DATA_DIR}"
-           --work "${CMAKE_CURRENT_BINARY_DIR}/yr-combat"
-           --wine-prefix "${CMAKE_CURRENT_BINARY_DIR}/wine/yr-combat" --wine "${RA2_NATIVE_WINE}")
-  set_tests_properties(yr-native-combat PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
-  # yr-native-save-wine (lane P19): yr_save_roundtrip.py with yr-native.exe under Wine: a skirmish saved in gamemd.exe's
-  # format, loaded in a fresh process and played 300 frames, saved after the load, loaded again. The Windows build's
-  # YR field maps were once 7 of 85 (every i686 dump stopped at <sys/types.h>), and a save made on a PC failed its load.
-  add_test(NAME yr-native-save-wine COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/yr/tests/yr_save_roundtrip.py"
-           --binary $<TARGET_FILE:yr-native> --data-dir "${RA2_NATIVE_YR_DATA_DIR}"
-           --work "${CMAKE_CURRENT_BINARY_DIR}/yr-save-wine"
-           --wine-prefix "${CMAKE_CURRENT_BINARY_DIR}/wine/yr-save" --wine "${RA2_NATIVE_WINE}")
-  set_tests_properties(yr-native-save-wine PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 1200 RUN_SERIAL TRUE)
-  # yr-native-original-layouts on the Windows build (lane P19): every type has an i686 map paired with the x86_64
-  # Windows (LLP64) layout.
-  add_test(NAME yr-native-original-layouts COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/original_layouts.py"
-           --game yr --build "${CMAKE_CURRENT_BINARY_DIR}" --out "${CMAKE_CURRENT_BINARY_DIR}/yr_original_layouts_check.cpp"
-           ${ra2_original_layouts_target} --check)
-  include("${CMAKE_CURRENT_SOURCE_DIR}/yr/combined.cmake")   # lane Y16: RA2.exe (target RA2YRNative) and the engine DLLs
-  return()   # the other ctests below run the Mac build
-endif()
 if(ra2_yr_linux)
   # The x86_64 Linux build (lane L8): the Windows build's link on ELF. lld keeps the first of repeated definitions in
   # link order (--allow-multiple-definition, as VC6's COMDATs and the RA2 game's link), the address aliases are
@@ -280,9 +173,7 @@ if(ra2_yr_linux)
     # sqrtf@GLIBC_2.2.5 (port/src/os_linux.cpp, __wrap_sqrtf), not the GLIBC_2.43 version (cmake/linux.cmake).
     target_link_options(${target} PRIVATE -fuse-ld=lld "LINKER:--allow-multiple-definition" "LINKER:--no-dependent-libraries"
                         "-Wl,@${alias_list}")
-    if(NOT RA2_ANDROID)   # Android (lane A1): bionic's sqrtf has no versions to choose between
-      target_link_options(${target} PRIVATE "LINKER:--wrap=sqrtf")
-    endif()
+    # Android (lane A1): bionic's sqrtf has no versions to choose between, so no --wrap=sqrtf here.
     set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${alias_list}")
     target_link_libraries(${target} PRIVATE z ${CMAKE_DL_LIBS})
   endfunction()
@@ -295,27 +186,6 @@ if(ra2_yr_linux)
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/yr/tools/defer_initializers.py"
             --inputs "${RA2_NATIVE_YR_GEN}/link_inputs.txt" --only /yr_units_objs.dir/
     VERBATIM)
-else()
-target_link_options(yr-native PRIVATE "LINKER:-alias_list,${RA2_NATIVE_YR_GEN}/alias_list.txt")
-set_property(TARGET yr-native APPEND PROPERTY LINK_DEPENDS "${RA2_NATIVE_YR_GEN}/alias_list.txt")
-# Repeated definitions across units (explicit template instantiations in several units, as VC6's
-# COMDATs) get select-any semantics, as in the RA2 game (tools/weaken_duplicates.py).
-# The units' static initialisers run after the original data is in place (defer_initializers.py).
-add_custom_command(TARGET yr-native PRE_LINK
-  COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tools/weaken_duplicates.py"
-          --inputs "${RA2_NATIVE_YR_GEN}/link_inputs.txt" --report "${RA2_NATIVE_YR_GEN}/duplicates.json"
-  COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/yr/tools/defer_initializers.py"
-          --inputs "${RA2_NATIVE_YR_GEN}/link_inputs.txt"
-  VERBATIM)
-endif()
-
-# The iOS app (lane Y7; README "yr-native on iOS"): YR.app, its own bundle id and home-screen name,
-# the same bundle shape as RA2.app (CMakeLists.txt's ra2_ios_app). The ctests below run the
-# Mac build; on iOS the Simulator runs (yr/tests/ios_sim_skirmish.py) are the check.
-if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-  ra2_ios_app(yr-native YR "io.github.ra2native.YR" "Yuri's Revenge" --yr)
-  include("${CMAKE_CURRENT_SOURCE_DIR}/yr/combined.cmake")   # lane Y8: ra2yr-one (--one)
-  return()
 endif()
 
 # ctest yr-native-skirmish-smoke (lane Y3): YR's menus to a skirmish, about 20 s of play, the

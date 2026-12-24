@@ -5,7 +5,7 @@
 Main's tests (tests/*.py) start their skirmish with the src-based port's skirmish harness
 (--skirmish=<map>, --skirmish-order=build with RA2_NATIVE_BUILD_LIST: link/harness_skirmish.cpp,
 harness_build.cpp), which this port does not carry. This wrapper stands in for the binary (--binary
-ra2_skirmish_wrap.py, with RB_BINARY naming the port binary, default build/mac/ra2-native): it keeps
+ra2_skirmish_wrap.py, with RB_BINARY naming the port binary, default build/android-one/ra2-native): it keeps
 --skirmish (the port takes --skirmish-frames with it; this port's game side ignores the map) and starts the same kind of game through the real menus instead (Single Player, Skirmish,
 Start Game: the setup's defaults, one computer player; ra2_routes.py's START), by putting those clicks
 in front of the test's input script; the test's own lines keep their loop frames (counted from the

@@ -6,7 +6,7 @@
           Campaign, the side's emblem; missions before it won by RA2_NATIVE_FORCE_END, as tests/mission_soak.py), the
           game paused at the mission's first frame and served on <work>/step.sock; every command that changes the game
           recorded in <work>/step.replay ("<tick> <command>": inputs and ticks only)
-            ra2_step.py start --binary build/mac/ra2-native --data-dir <game> --work <dir> --side allied --mission 1
+            ra2_step.py start --binary build/android-one/ra2-native --data-dir <game> --work <dir> --side allied --mission 1
           --game yr (lane P50): Yuri's Revenge's (yr-native, its step server yr/glue/yr_stepserver.cpp; the 800x600 menus,
           RA2MD.INI, seven missions a side)
   send    commands to the running game, each reply printed (one connection; commands in order)

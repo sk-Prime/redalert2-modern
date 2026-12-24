@@ -9,7 +9,7 @@ layouts are dumped with the rebuild units' flags (ra2_probe.py: the YR dialect, 
 first, -DRA2_NATIVE_RB=1) instead of the src-based build's overlay. The shared tool is imported,
 not edited: only its `dump` is replaced, so the src and YR modes are untouched.
 
-    python3 ra2/tools/ra2_original_layouts.py --gen build/mac/gen --out <file.cpp>
+    python3 ra2/tools/ra2_original_layouts.py --gen build/android-one/gen --out <file.cpp>
         [--report r.json] [--members m.json] [--types ra2/data/original_save_types.txt] [-j N] [--check]
 
 The type list defaults to ra2/data/original_save_types.txt (main's list under the rebuild's

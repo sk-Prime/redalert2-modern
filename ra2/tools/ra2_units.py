@@ -20,7 +20,7 @@ closing brace (the rebuild carries no per-function markers), {file, prepend: tex
 the unit) and {file, after_includes: text} (after the unit's last #include line: declarations of
 explicit specialisations a unit defines after their first use, which ISO C++ requires first).
 
-    python3 ra2/tools/ra2_units.py --out build/mac/gen
+    python3 ra2/tools/ra2_units.py --out build/android-one/gen
 """
 import argparse
 import json

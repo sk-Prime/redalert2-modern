@@ -7,7 +7,7 @@ flags of yr_units_objs (the RA2 dialect, the port prelude and the YR prelude, th
 rewritten by yr/tools/yr_sdk.py). Writes OUT/probe.json: per unit ok/failed, error counts and
 the first errors, and a tally of error sites (file:line) across units.
 
-    python3 ra2/tools/ra2_probe.py --gen build/mac/gen [--obj] [-j 6] [--only a,b] [--target linux]
+    python3 ra2/tools/ra2_probe.py --gen build/android-one/gen [--obj] [-j 6] [--only a,b] [--target linux]
 """
 import argparse
 import collections

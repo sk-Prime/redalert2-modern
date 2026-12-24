@@ -102,32 +102,17 @@ run time as it reads `game.exe`.
   re-vendors it and writes `PIN` from the release tarball. The release signature was not checked (its key was
   not at hand).
 
-## Vendored compression library: `vendor/zlib`
-
-- `vendor/zlib`: **zlib** 1.4 (madler/zlib), the library's C sources (the release's top-level `*.c`, `*.h`) and
-  `LICENSE` from the release `zlib-1.4.tar.xz` (SHA-256 in `PIN`, which matched the digest GitHub lists for the
-  release asset), unchanged; no tests, examples, contrib or docs. zlib licence: GPL-compatible. Built only on Windows,
-  which has no system zlib (the Mac, iOS and Linux link the system's): only inflating (`adler32.c`, `crc32.c`,
-  `inffast.c`, `inflate.c`, `inftrees.c`, `zutil.c`; CMakeLists.txt `ra2_zlib_sources`), for libarchive and mod
-  import's own `.zip` reader (`platform/sdl/mod_import.cpp`). `tools/update_zlib_vendor.sh` re-vendors it and writes
-  `PIN` from the release tarball. The release signature was not checked (its key was not at hand).
-
 ## Linked libraries
 
 | Library | Version | Licence | Use |
 | --- | --- | --- | --- |
-| SDL3 | 3.4.2, built from source (iOS statically; Windows and the Mac as a library beside the app; the Linux release tarball as `libSDL3.so.0` beside the binaries; the Android app as `libSDL3.so`, with SDL's own Java classes); Homebrew's on the Mac with `RA2_MAC_SDL=system` | zlib | window, input, audio, texture upload |
-| zlib | the system's (`-lz`, Mac and iOS) | zlib | `.zip` unpacking for mod import (platform/sdl/mod_import.cpp) |
-| libc++ and libc++abi (Linux release only) | the distribution's (`libc++-dev`, `libc++abi-dev`) | Apache-2.0 with LLVM exception | the C++ standard library, linked statically into `ra2yr-native`, `ra2-engine.so` and `yr-engine.so` of the release tarball (`RA2_LINUX_STATIC_LIBCXX=ON`) |
+| SDL3 | 3.4.2, built from source (statically into the RA2-only app's `libmain.so`; as the shared `libSDL3.so` beside the combined app's three libraries, with SDL's own Java classes) | zlib | window, input, audio, texture upload |
+| zlib | the NDK sysroot's (`-lz`, via `find_package(ZLIB)` in `cmake/linux.cmake`) | zlib | `.zip` unpacking for mod import (platform/sdl/mod_import.cpp) |
 | libc++ (Android) | the NDK's (30.0.16248370), `libc++_shared.so` | Apache-2.0 with LLVM exception | the C++ standard library, a library in the app |
-| llvm-mingw's runtime (Windows only) | 20261020 | libc++, libc++abi, libunwind and compiler-rt: Apache-2.0 with LLVM exception; mingw-w64 CRT start-up and winpthreads: ZPL, MIT and public domain | the C++ standard library, unwinder and C runtime start-up, linked statically into `RA2.exe` and the engine DLLs (`-static`) |
 
-The Mac app bundles the SDL3 library with its licence (`packaging/make_app.sh`); the iOS app links SDL3
-statically and carries its licence (`ra2/ra2.cmake`, `yr/combined.cmake`; `packaging/audit_ios_bundle.py` requires
-it); the Windows folder carries `SDL3.dll` and its licence; the Linux release tarball carries `libSDL3.so.0` and its
-licence (`packaging/make_release_linux.sh`). The LLVM exception asks no notice for the runtime in
-binary form (the Linux release also links libc++ and libc++abi statically, from the distribution's packages); the
-release's Windows zip carries llvm-mingw's `LICENSE.TXT` anyway. Neither library is copied into Git.
+The Android app carries `libSDL3.so` with SDL3's licence, and its licence folder is written by
+`packaging/notices.sh`. Neither SDL3's source tarball nor the llvm-mingw extraction is copied into Git
+(both live, ignored, under `toolchains/`).
 
 ## Vendored launcher assets: `vendor/launcher-assets` (lane P106)
 
@@ -144,8 +129,7 @@ file's upstream URL at a pinned commit and its SHA-256 (checked by `tools/check_
 
 The four font files are built, unmodified (no subsetting or renaming), into the combined app's executable
 (`platform/sdl/launcher_fonts.c`, C23 `#embed`); the OFL allows bundling them with software, and every app carries
-both licence texts in its `licenses` folder (`packaging/notices.sh`; the iOS bundle's at build time,
-`packaging/audit_ios_bundle.py` requires them for `RA2YR.app`). The fonts are not sold on their own.
+both licence texts in its `licenses` folder (`packaging/notices.sh`). The fonts are not sold on their own.
 
 The launcher's backdrop is the game's own shell picture (`MNSCRNL.SHP` with `SHELL.PAL`), read at run time from the
 player's `ra2.mix` (`platform/sdl/launcher_art.cpp`, with the game's public MIX key from
@@ -154,27 +138,24 @@ of it is in Git or in any app.
 
 ## Release artifacts
 
-`packaging/make_release.sh` (lane P98) builds the binary release into `dist/`: the Mac app (zip), the Windows
-folder (zip) and an unsigned iOS .ipa. Each carries, in a `licenses` folder (Mac: `RA2.app/Contents/Resources/
-licenses`; iOS: `RA2YR.app/licenses`; Windows: `RA2/licenses`), written by `packaging/notices.sh`: this repository's
-`LICENSE` (GPL-3.0), `vendor/ra2-rebuild/LICENSE.md`, `vendor/ra2-decomp/COPYING.md` and `LICENSE`,
-`vendor/tibsun/LICENSE.md`, the launcher fonts' OFL texts, SDL3's licence, this file, a `SOURCE.txt` naming the exact commits (this repository's,
-and the vendored trees' from their `PIN` files) and the release `README.txt` (packaging/release/README.txt).
-`packaging/make_release_linux.sh` runs on Linux and writes `dist/RA2-linux-x64.tar.gz` with the same notices, plus
-`libSDL3.so.0` beside the three binaries. `packaging/make_release_android.sh` writes `dist/RA2-android-arm64.apk`, with
-the same notices in the app's assets (`assets/licenses`) and the Android NDK's (`android-ndk-NOTICE.txt`).
+`packaging/make_release_android.sh` writes `dist/RA2-android-arm64.apk`, with the notices in the app's
+assets (`assets/licenses`) and the Android NDK's (`android-ndk-NOTICE.txt`), written by
+`packaging/notices.sh`: this repository's `LICENSE` (GPL-3.0), `vendor/ra2-rebuild/LICENSE.md`,
+`vendor/ra2-decomp/COPYING.md` and `LICENSE`, `vendor/tibsun/LICENSE.md`, the launcher fonts' OFL texts,
+SDL3's licence, this file, a `SOURCE.txt` naming the exact commits (this repository's, and the vendored
+trees' from their `PIN` files) and the release `README.txt` (`packaging/release/README.txt` +
+`docs/PLAYING.md`).
 
 ## Build-time only
 
-- **llvm-mingw** 20261020 (`github.com/mstorsjo/llvm-mingw`, the macOS universal release): its mingw-w64 Win32 and
-  DirectX headers are read at build time and rewritten into the build folder by `yr/tools/yr_sdk.py` (mingw-w64
-  headers: ZPL and public domain); nothing of it is copied into Git or linked into the Mac and iOS apps. The Windows
-  build is compiled with it and links its runtime statically (the table above).
-- CMake, Ninja, Python 3, Xcode.
+- **llvm-mingw** 20261020 (`github.com/mstorsjo/llvm-mingw`; the macOS universal release on a Mac host, the
+  Ubuntu release on a Linux host): its mingw-w64 Win32 and DirectX headers are read at build time and
+  rewritten into the build folder by `yr/tools/yr_sdk.py` (mingw-w64 headers: ZPL and public domain);
+  nothing of it is copied into Git, into the APK, or linked into the app.
+- CMake, Ninja, Python 3; the Android SDK, NDK and Gradle (build-time only).
 
 ## App icon
 
-`packaging/icon/` (ra2-ios.png, ra2-mac.png and the ra2-ico-*.png sizes) holds the app icon, supplied by the
+`packaging/icon/` (`ra2.png`, with the pre-generated `mipmap-*/ic_launcher.png` densities) holds the app icon, supplied by the
 repository owner on 2026-11-24 and made with an image generator. It contains no artwork taken from the game or
-from Electronic Arts. `packaging/make_icon.py` copies it into the Mac, iOS and Windows bundles; its drawn shapes
-remain only for the Yuri's Revenge stand-alone app (`--yr`).
+from Electronic Arts. `build.sh android` copies the densities into the APK.

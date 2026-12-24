@@ -19,7 +19,7 @@ Declarations (type, pointer depth, array bounds) are read from the generated uni
 with yr_data.py's reader; a global whose type is not read or not portable gets zero storage and is
 listed, as there.
 
-    python3 ra2/tools/ra2_original_data.py --gen build/mac/gen [--exe game.exe]
+    python3 ra2/tools/ra2_original_data.py --gen build/android-one/gen [--exe game.exe]
 """
 import argparse
 import bisect

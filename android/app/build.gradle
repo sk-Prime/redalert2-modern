@@ -4,7 +4,7 @@
 //   -Pra2.nativeLibs=<folder holding arm64-v8a/libmain.so and libc++_shared.so (the two-game app: and
 //                     libra2-engine.so, libyr-engine.so)>
 //   -Pra2.sdlSource=<the SDL 3.4.2 source>   (SDL's own Java classes, read from there: not copied into the repo)
-//   -Pra2.res=<generated resources: the launcher icon, made from packaging/icon/ra2-ios.png>
+//   -Pra2.res=<generated resources: the launcher icon, from packaging/icon/mipmap-*/ (made from packaging/icon/ra2.png)>
 //   -Pra2.versionName=<the project's version>   (versionCode follows it: 0.1.10 is 110, 1.2.3 is 10203)
 //   -Pra2.assets=<generated assets: licenses/, the licence and source notices>
 plugins {

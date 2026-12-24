@@ -18,7 +18,7 @@ not: a placeholder declaration that passes integers where the definition takes p
 trap). A member and a free function of one address with that shape are the same code, as VC6's
 identical-code folding or the rebuild's two names left them. The rest stay traps.
 
-    python3 ra2/tools/ra2_aliases.py --gen build/mac/gen --undefined U.txt --inputs link_inputs.txt
+    python3 ra2/tools/ra2_aliases.py --gen build/android-one/gen --undefined U.txt --inputs link_inputs.txt
         [--extra rb_bss_aliases.tsv] --out rb_aliases.tsv
 """
 import argparse

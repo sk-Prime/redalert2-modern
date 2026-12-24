@@ -19,66 +19,18 @@ set(RB_PYTHON3 "${Python3_EXECUTABLE}")
 set(RB_PYTHON "${Python3_EXECUTABLE}")
 set(rb_port_archive "$<TARGET_FILE:ra2_port>")
 set(rb_host_objs "$<TARGET_OBJECTS:ra2_host_objs>")
-# The iOS form (CMAKE_SYSTEM_NAME=iOS; build.sh ios): the app is RA2.app (bundle id io.github.ra2native.RA2Single),
-# SDL3 built statically from RA2_SDL_SOURCE, and the user's game read at run time as on the Mac.
-if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-  set(RB_IOS ON)
-  set(RB_SDL3 "$<TARGET_FILE:SDL3-static>")
-  set(rb_frameworks Foundation UIKit UniformTypeIdentifiers AVFAudio CoreGraphics)
-  # SDL3's own (its static library's interface).
-  set(rb_sdl_frameworks AVFoundation AudioToolbox CoreAudio CoreBluetooth CoreHaptics CoreMedia CoreMotion CoreVideo GameController
-      IOKit Metal OpenGLES QuartzCore UIKit CoreFoundation)
-  set(rb_closure_sys "--sdk=${CMAKE_OSX_SYSROOT}" --frameworks ${rb_frameworks} --system-libs "${RB_SDL3}")
-elseif(WIN32)
-  # The x86_64 Windows build (lane P13; cmake/windows.cmake): COFF objects read in the Mach-O spelling by the link
-  # tools (RB_TARGET=windows for the rebuild's own), the toolchain's system libraries, SDL3 built from source.
-  set(RB_IOS OFF)
-  set(RB_SDL3 SDL3::SDL3)
-  set(rb_closure_sys --target windows "--nm=${CMAKE_NM}" "--sysroot=${RA2_LLVM_MINGW}/x86_64-w64-mingw32"
-      --system-libs "$<TARGET_FILE:SDL3-static>")
-  if(CMAKE_HOST_APPLE)
-    execute_process(COMMAND xcrun --sdk macosx --show-sdk-path OUTPUT_VARIABLE rb_mac_sdk OUTPUT_STRIP_TRAILING_WHITESPACE)
-    set(rb_probe_target --target windows --host-headers "${rb_mac_sdk}/usr/include")
-  else()
-    # A Windows host (lane P42): no macOS SDK, so the tracked list of the headers it would have left out.
-    set(rb_probe_target --target windows --host-headers "${RB_ROOT}/yr/data/host_c_headers.txt")
-  endif()
-  set(rb_layouts_target --target windows "--cxx=${CMAKE_CXX_COMPILER}")
-elseif(RA2_LINUX)
-  # The x86_64 Linux build (lane L1; cmake/linux.cmake): ELF objects, named as COFF's (no leading underscore) and read
-  # in the Mach-O spelling by the link tools as on Windows (RB_TARGET=linux for the rebuild's own); the units with the
-  # Mac's LP64 flags; the libraries the compiler's driver links, zlib and SDL3 as system exports (link_closure.py).
-  set(RB_IOS OFF)
-  set(RB_SDL3 SDL3::SDL3)
-  set(rb_closure_sys --target linux "--nm=${CMAKE_NM}" "--cxx=${CMAKE_CXX_COMPILER}" ${RA2_LINUX_CLOSURE_ARGS}
-      --system-libs ${RA2_LINUX_SYSTEM_LIBS})
-  if(RA2_ANDROID)
-    set(rb_probe_target --target android)   # lane A1: the Linux build's flags with -fsigned-char
-    set(rb_layouts_target --target android "--cxx=${CMAKE_CXX_COMPILER}"
-        "--driver-arg=--target=${CMAKE_CXX_COMPILER_TARGET}" "--driver-arg=--sysroot=${CMAKE_SYSROOT}")
-  else()
-    set(rb_probe_target --target linux)
-    set(rb_layouts_target --target linux "--cxx=${CMAKE_CXX_COMPILER}")
-  endif()
-else()
-  set(RB_IOS OFF)
-  set(RB_SDL3 SDL3::SDL3)
-  if(TARGET SDL3-shared)
-    # SDL built from RA2_SDL_SOURCE (build.sh mac / mac-one, lane P98): the closure takes SDL's exports from that dylib,
-    # the one the app links and bundles, not from Homebrew's (issue #12: without Homebrew's sdl3 every SDL call was a trap).
-    set(rb_closure_sys --sdk= --frameworks Foundation AppKit --system-libs "$<TARGET_FILE:SDL3-shared>")
-    set(rb_closure_deps SDL3-shared)
-  else()
-    set(rb_closure_sys --sdk= --frameworks Foundation AppKit --system-libs)
-  endif()
-endif()
-if(WIN32)
-  set(rb_tool_target windows)
-elseif(RA2_LINUX)
-  set(rb_tool_target linux)
-else()
-  set(rb_tool_target apple)
-endif()
+# The ELF/Linux lane on Android (lane L1/A1; cmake/linux.cmake): ELF objects, named as COFF's (no leading
+# underscore) and read in the Mach-O spelling by the link tools (RB_TARGET=linux for the rebuild's own); the
+# units with the LP64 flags, Android's -fsigned-char added (ra2_probe.py --target android); the libraries the
+# compiler's driver links, zlib and SDL3 as system exports (link_closure.py).
+set(RB_IOS OFF)
+set(RB_SDL3 SDL3::SDL3)
+set(rb_closure_sys --target linux "--nm=${CMAKE_NM}" "--cxx=${CMAKE_CXX_COMPILER}" ${RA2_LINUX_CLOSURE_ARGS}
+    --system-libs ${RA2_LINUX_SYSTEM_LIBS})
+set(rb_probe_target --target android)   # lane A1: the Linux build's flags with -fsigned-char
+set(rb_layouts_target --target android "--cxx=${CMAKE_CXX_COMPILER}"
+    "--driver-arg=--target=${CMAKE_CXX_COMPILER_TARGET}" "--driver-arg=--sysroot=${CMAKE_SYSROOT}")
+set(rb_tool_target linux)
 set(rb_env "${CMAKE_COMMAND}" -E env "RB_TARGET=${rb_tool_target}")
 
 # The generated tree (at configure time; re-run when the pin, the fixups or a glue append change).
@@ -111,7 +63,7 @@ file(GLOB rb_appends "${RB_DIR}/glue/*.inc")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${rb_appends} "${RB_DIR}/PIN" "${RB_DIR}/fixups.json"
   "${RB_DIR}/tools/ra2_units.py" "${RB_DIR}/tools/ra2_probe.py")
 include("${RB_GEN}/units.cmake")
-if(WIN32 OR RA2_LINUX)
+if(RA2_LINUX)
   # COFF spellings of the units' assembler labels (yr/tools/yr_coff.py): RB_NATIVE_UNITS names the copies. ELF's
   # spelling is the same (lane L1).
   execute_process(COMMAND "${RB_PYTHON3}" -B "${RB_ROOT}/yr/tools/yr_coff.py" --gen "${RB_GEN}" --out "${RB_GEN}/coff_units.cmake"
@@ -126,11 +78,7 @@ endif()
 # Lane P8: native additions compiled as units (the units' flags and headers; no port rewrites, no VC6 for-scope rewrite):
 # glue/unit/*.cpp (HD vehicles).
 file(GLOB rb_unit_glue CONFIGURE_DEPENDS "${RB_DIR}/glue/unit/*.cpp")
-if(WIN32)
-  ra2_windows_coff_sources(rb_unit_glue ${rb_unit_glue})
-elseif(RA2_LINUX)
-  ra2_linux_elf_sources(rb_unit_glue ${rb_unit_glue})
-endif()
+ra2_linux_elf_sources(rb_unit_glue ${rb_unit_glue})
 add_library(rb_units_objs OBJECT ${RB_NATIVE_UNITS} ${rb_unit_glue})
 set_target_properties(rb_units_objs PROPERTIES CXX_STANDARD 17)
 target_compile_options(rb_units_objs PRIVATE ${rb_unit_options})
@@ -141,11 +89,7 @@ endif()
 # The host's hooks and the native bodies outside any unit; the VC6 C runtime spellings (the YR port's).
 file(GLOB rb_glue_sources CONFIGURE_DEPENDS "${RB_DIR}/glue/*.cpp")
 list(APPEND rb_glue_sources "${RB_ROOT}/yr/glue/yr_crt.cpp")
-if(WIN32)
-  ra2_windows_coff_sources(rb_glue_sources ${rb_glue_sources})
-elseif(RA2_LINUX)
-  ra2_linux_elf_sources(rb_glue_sources ${rb_glue_sources})
-endif()
+ra2_linux_elf_sources(rb_glue_sources ${rb_glue_sources})
 add_library(rb_glue_objs OBJECT ${rb_glue_sources})
 set_target_properties(rb_glue_objs PROPERTIES CXX_STANDARD 17)
 target_compile_options(rb_glue_objs PRIVATE -O2)
@@ -171,11 +115,7 @@ add_custom_command(
           "${RB_ROOT}/tools/original_layouts.py"
   WORKING_DIRECTORY "${RB_GEN}" VERBATIM)
 set(rb_data_sources "${RB_GEN}/rb_bss_globals.cpp" "${RB_GEN}/rb_original_data.cpp" "${RB_GEN}/rb_original_layouts.cpp")
-if(WIN32)
-  ra2_windows_coff_sources(rb_data_sources ${rb_data_sources})   # their __asm__ names in the COFF spelling
-elseif(RA2_LINUX)
-  ra2_linux_elf_sources(rb_data_sources ${rb_data_sources})      # ELF's is the same
-endif()
+ra2_linux_elf_sources(rb_data_sources ${rb_data_sources})      # ELF's spelling is COFF's (lane L1/A1)
 add_library(rb_data_objs OBJECT ${rb_data_sources})
 set_target_properties(rb_data_objs PROPERTIES CXX_STANDARD 17)
 target_compile_options(rb_data_objs PRIVATE -O2 -fno-zero-initialized-in-bss)
@@ -210,124 +150,15 @@ if(RA2_ANDROID)
   else()
     set_target_properties(ra2-native PROPERTIES OUTPUT_NAME main)
   endif()
-else()
-  add_executable(ra2-native ${rb_game_objects})
 endif()
 set_source_files_properties("${RB_GEN}/link_closure.c" PROPERTIES COMPILE_OPTIONS "-O1")
-if(WIN32)
-  # ra2-native.exe (console: the test runs read its output) and RA2Native.exe (GUI subsystem, the players' build) from
-  # the same objects; select-any for repeated definitions, the initialisers in link order, the units' own moved to
-  # .rbini$m (run by glue/rb_host_glue.cpp after the game.exe load), the address aliases as -alternatename
-  # directives in link_closure.c.
-  target_link_libraries(ra2-native PRIVATE SDL3::SDL3 ra2_port)
-  ra2_windows_game_link(ra2-native)
-  add_custom_command(TARGET ra2-native PRE_LINK
-    COMMAND "${RB_PYTHON3}" -B "${RB_ROOT}/yr/tools/defer_initializers.py" --inputs "${RB_GEN}/link_order.txt"
-            --section __rb_init_func --coff-section .rbini$m --only /rb_units_objs.dir/
-    VERBATIM)
-  ra2_windows_gui_exe("${rb_host_objs};$<TARGET_OBJECTS:rb_units_objs>;$<TARGET_OBJECTS:rb_data_objs>;$<TARGET_OBJECTS:rb_glue_objs>;${RB_GEN}/link_closure.c"
-                      "SDL3::SDL3;ra2_port")
-  if(TARGET RA2Native)
-    add_dependencies(RA2Native ra2-native)   # after ra2-native's PRE_LINK has moved the initialisers
-  endif()
-  # The played routes on ra2-native.exe under Wine (label ra2-wine; tools/ra2_wine.sh stands in for the binary, a fresh
-  # prefix per test under the build folder); skipped (77) without Wine (RA2_NATIVE_WINE) or the installed game.
-  set(RB_DATA_DIR "$ENV{RA2_DATA_DIR}" CACHE PATH "The user's installed game (read only, at run time; the played checks skip without it)")
-  set(RB_GAME_EXE "" CACHE FILEPATH "The game.exe whose stored data the game loads (default: the one in RB_DATA_DIR)")
-  if(NOT RB_GAME_EXE AND RB_DATA_DIR)
-    set(RB_GAME_EXE "${RB_DATA_DIR}/game.exe")
-  endif()
-  foreach(rb_route skirmish exit save combat production forcewin)
-    add_test(NAME ra2-windows-${rb_route}-wine COMMAND "${RB_PYTHON3}" -B "${RB_DIR}/tests/ra2_routes.py" --route ${rb_route}
-             --binary "${RB_DIR}/tools/ra2_wine.sh" --data-dir "${RB_DATA_DIR}" --game-exe "${RB_GAME_EXE}"
-             --work "${CMAKE_CURRENT_BINARY_DIR}/tests/${rb_route}")
-    set_tests_properties(ra2-windows-${rb_route}-wine PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 900 LABELS ra2-wine
-      ENVIRONMENT "RB_WINDOWS_EXE=$<TARGET_FILE:ra2-native>;RB_WINE_PREFIX=${CMAKE_CURRENT_BINARY_DIR}/wine/rb-${rb_route};RA2_NATIVE_WINE=${RA2_NATIVE_WINE}")
-  endforeach()
-  return()   # the other played checks run the Mac build
-elseif(RB_IOS)
-  set(rb_link_frameworks "")
-  foreach(f IN LISTS rb_frameworks rb_sdl_frameworks)
-    list(APPEND rb_link_frameworks "-framework ${f}")
-  endforeach()
-  list(REMOVE_DUPLICATES rb_link_frameworks)
-  target_link_libraries(ra2-native PRIVATE SDL3-static ra2_port z ${rb_link_frameworks})
-  target_link_options(ra2-native PRIVATE "LINKER:-alias_list,${RB_GEN}/alias_list.txt")
-  # The bundle: main's Info.plist template (packaging/ios/Info.plist.in, read only) with the RA2 app's own name and id.
-  if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
-    set(RA2_IOS_PLATFORM iPhoneSimulator)
-    set(RA2_IOS_PLATFORM_NAME iphonesimulator)
-  else()
-    set(RA2_IOS_PLATFORM iPhoneOS)
-    set(RA2_IOS_PLATFORM_NAME iphoneos)
-  endif()
-  execute_process(COMMAND xcrun --sdk ${RA2_IOS_PLATFORM_NAME} --show-sdk-version
-                  OUTPUT_VARIABLE rb_ios_sdk_version OUTPUT_STRIP_TRAILING_WHITESPACE)
-  set(RA2_IOS_SDK_NAME "${RA2_IOS_PLATFORM_NAME}${rb_ios_sdk_version}")
-  # The home-screen name (the user, 2026-11-24): "RA2", as the Mac app is RA2.app. The bundle id stays
-  # io.github.ra2native.RA2Single, distinct from the combined app's (io.github.ra2native.RA2, RA2YR.app).
-  set(RA2_IOS_APP_NAME "RA2")
-  configure_file("${RB_ROOT}/packaging/ios/Info.plist.in" "${CMAKE_CURRENT_BINARY_DIR}/ios/Info.plist.in" @ONLY)
-  set_target_properties(ra2-native PROPERTIES
-    MACOSX_BUNDLE TRUE
-    OUTPUT_NAME RA2
-    MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/ios/Info.plist.in"
-    MACOSX_BUNDLE_EXECUTABLE_NAME RA2
-    MACOSX_BUNDLE_GUI_IDENTIFIER io.github.ra2native.RA2Single
-    MACOSX_BUNDLE_BUNDLE_VERSION 1
-    MACOSX_BUNDLE_SHORT_VERSION_STRING 0.1)
-  # SDL3's licence and the home-screen icons, as main's ra2_ios_app (native/CMakeLists.txt): the audit
-  # (packaging/audit_ios_bundle.py) requires them; never game data.
-  if(NOT EXISTS "${RA2_SDL_SOURCE}/LICENSE.txt")
-    message(FATAL_ERROR "RA2_SDL_SOURCE (${RA2_SDL_SOURCE}) has no LICENSE.txt")
-  endif()
-  # As licenses/SDL3-LICENSE.txt (lane P98: the release's notices share that folder).
-  set(rb_sdl_licence "${CMAKE_CURRENT_BINARY_DIR}/ios/SDL3-LICENSE.txt")
-  configure_file("${RA2_SDL_SOURCE}/LICENSE.txt" "${rb_sdl_licence}" COPYONLY)
-  target_sources(ra2-native PRIVATE "${rb_sdl_licence}")
-  set_source_files_properties("${rb_sdl_licence}" PROPERTIES MACOSX_PACKAGE_LOCATION "licenses")
-  # libarchive's (vendor/libarchive, in the host's sources on Apple platforms): its BSD-2-Clause notice.
-  set(rb_libarchive_licence "${CMAKE_CURRENT_BINARY_DIR}/ios/libarchive-COPYING.txt")
-  configure_file("${RB_ROOT}/vendor/libarchive/COPYING" "${rb_libarchive_licence}" COPYONLY)
-  target_sources(ra2-native PRIVATE "${rb_libarchive_licence}")
-  set_source_files_properties("${rb_libarchive_licence}" PROPERTIES MACOSX_PACKAGE_LOCATION "licenses")
-  set(rb_icon_dir "${CMAKE_CURRENT_BINARY_DIR}/ios/icons")
-  set(rb_icon_commands)
-  set(rb_icon_files)
-  foreach(icon AppIcon60x60@2x.png:120 AppIcon60x60@3x.png:180 AppIcon76x76@2x~ipad.png:152 AppIcon83.5x83.5@2x~ipad.png:167)
-    string(REPLACE ":" ";" icon "${icon}")
-    list(GET icon 0 icon_name)
-    list(GET icon 1 icon_size)
-    list(APPEND rb_icon_commands COMMAND sips -z ${icon_size} ${icon_size} "${rb_icon_dir}/icon.png" --out "${rb_icon_dir}/${icon_name}")
-    list(APPEND rb_icon_files "${rb_icon_dir}/${icon_name}")
-  endforeach()
-  add_custom_command(OUTPUT ${rb_icon_files}
-    COMMAND "${CMAKE_COMMAND}" -E make_directory "${rb_icon_dir}"
-    COMMAND "${RB_PYTHON3}" -I "${RB_ROOT}/packaging/make_icon.py" --full-bleed "${rb_icon_dir}/icon.png"
-    ${rb_icon_commands}
-    DEPENDS "${RB_ROOT}/packaging/make_icon.py" COMMENT "iOS app icon (RA2)" VERBATIM)
-  add_custom_target(ra2-ios-icons DEPENDS ${rb_icon_files})
-  add_dependencies(ra2-native ra2-ios-icons)
-  add_custom_command(TARGET ra2-native POST_BUILD
-    COMMAND "${CMAKE_COMMAND}" -E copy ${rb_icon_files} "$<TARGET_BUNDLE_DIR:ra2-native>" VERBATIM)
-elseif(RA2_LINUX)
-  # Lane L1: lld with the address aliases as --defsym lines (alias_list.txt) and repeated definitions kept first in link
-  # order, as on Windows (cmake/linux.cmake), so no weaken_duplicates.py; defer_initializers.py moves the units'
-  # initialisers out of .init_array into rb_init_func (its ELF name for __rb_init_func), run by glue/rb_host_glue.cpp
-  # after the game.exe load.
-  target_link_libraries(ra2-native PRIVATE SDL3::SDL3 ra2_port)
-  ra2_linux_game_link(ra2-native "${RB_GEN}/alias_list.txt")
-else()
-  target_link_libraries(ra2-native PRIVATE SDL3::SDL3 ra2_port z "-framework Foundation" "-framework AppKit")
-  target_link_options(ra2-native PRIVATE "LINKER:-alias_list,${RB_GEN}/alias_list.txt" "LINKER:-rpath,/opt/homebrew/lib")
-endif()
+# Lane L1/A1: lld with the address aliases as --defsym lines (alias_list.txt) and repeated definitions kept first in link
+# order, as in cmake/linux.cmake, so no weaken_duplicates.py; defer_initializers.py moves the units'
+# initialisers out of .init_array into rb_init_func (its ELF name for __rb_init_func), run by glue/rb_host_glue.cpp
+# after the game.exe load.
+target_link_libraries(ra2-native PRIVATE SDL3::SDL3 ra2_port)
+ra2_linux_game_link(ra2-native "${RB_GEN}/alias_list.txt")
 set_property(TARGET ra2-native APPEND PROPERTY LINK_DEPENDS "${RB_GEN}/alias_list.txt")
-if(NOT RA2_LINUX)   # Linux: lld --allow-multiple-definition instead (lane L1)
-  add_custom_command(TARGET ra2-native PRE_LINK
-    COMMAND "${RB_PYTHON3}" -B "${RB_ROOT}/tools/weaken_duplicates.py" --inputs "${RB_GEN}/link_order.txt"
-            --report "${RB_GEN}/duplicates.json"
-    VERBATIM)
-endif()
 add_custom_command(TARGET ra2-native PRE_LINK
   COMMAND "${RB_PYTHON3}" -B "${RB_ROOT}/yr/tools/defer_initializers.py" --inputs "${RB_GEN}/link_order.txt"
           --section __rb_init_func --only /rb_units_objs.dir/
@@ -335,7 +166,7 @@ add_custom_command(TARGET ra2-native PRE_LINK
 
 # Checks (lane P3): the scripted runs through the real menus, each in a fresh write folder under the
 # build (tests/ra2_routes.py). Skipped (77) without the installed game or the pinned target game.exe:
-#   ctest --test-dir build/mac [-L ra2-quick]      (ra2-native-soak alone takes about 8 minutes)
+#   ctest --test-dir build/android-one [-L ra2-quick]      (ra2-native-soak alone takes about 8 minutes)
 set(RB_DATA_DIR "$ENV{RA2_DATA_DIR}" CACHE PATH "The user's installed game (read only, at run time; the played checks skip without it)")
 set(RB_GAME_EXE "" CACHE FILEPATH "The game.exe whose stored data the game loads (default: the one in RB_DATA_DIR; a supported build, port/include/ra2port/game_builds.hpp)")
 if(NOT RB_GAME_EXE AND RB_DATA_DIR)
@@ -668,52 +499,4 @@ foreach(rb_size mac iphone)
   set_tests_properties(ra2-shell-frames-${rb_size} PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 600
                        LABELS ra2-shell-frames)
 endforeach()
-endif()
-# Lane P7: the iOS Simulator checks (label ra2-ios, opt in: RB_IOS_UDID names a Simulator device). The routes of
-# tests/ra2_routes.py run in RA2.app (ra2/tools/ra2_ios.sh build simulator) through tools/ra2_ios_sim.sh, which
-# stands in for the Mac binary; a fixture boots the device if needed and installs the app first, and shuts the device
-# down again after if it booted it. Skipped (77) without the app or the device.
-set(RB_IOS_UDID "" CACHE STRING "A Simulator device (udid) for the ra2-ios checks; empty: they are not added")
-get_filename_component(RB_IOS_APP "${RB_ROOT}/build/ios-simulator/RA2.app" ABSOLUTE)
-set(RB_IOS_APP "${RB_IOS_APP}" CACHE PATH "The Simulator RA2.app the ra2-ios checks install")
-if(NOT RB_IOS AND RB_IOS_UDID)
-  add_test(NAME ra2-ios-sim-setup COMMAND "${RB_DIR}/tools/ra2_ios_sim.sh" --setup "${RB_IOS_UDID}" "${RB_IOS_APP}")
-  set_tests_properties(ra2-ios-sim-setup PROPERTIES FIXTURES_SETUP rb_ios_sim SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 300 LABELS ra2-ios)
-  add_test(NAME ra2-ios-sim-cleanup COMMAND "${RB_DIR}/tools/ra2_ios_sim.sh" --cleanup "${RB_IOS_UDID}")
-  set_tests_properties(ra2-ios-sim-cleanup PROPERTIES FIXTURES_CLEANUP rb_ios_sim RUN_SERIAL TRUE TIMEOUT 120 LABELS ra2-ios)
-  foreach(rb_ios_case skirmish production forcewin campaign:ALL02S.sav)
-    string(REPLACE ":" ";" rb_ios_parts "${rb_ios_case}")
-    list(GET rb_ios_parts 0 rb_route)
-    set(rb_ios_args --route ${rb_route})
-    set(rb_ios_name ra2-ios-sim-${rb_route})
-    list(LENGTH rb_ios_parts rb_ios_n)
-    if(rb_ios_n GREATER 1)
-      list(GET rb_ios_parts 1 rb_save)
-      list(APPEND rb_ios_args --save ${rb_save})
-      set(rb_ios_name ra2-ios-sim-${rb_route}-${rb_save})
-    endif()
-    add_test(NAME ${rb_ios_name} COMMAND "${RB_PYTHON3}" -B "${RB_DIR}/tests/ra2_routes.py" ${rb_ios_args}
-             --binary "${RB_DIR}/tools/ra2_ios_sim.sh" --data-dir "${RB_DATA_DIR}" --game-exe "${RB_GAME_EXE}"
-             --work "${CMAKE_CURRENT_BINARY_DIR}/tests/ios-${rb_route}")
-    set_tests_properties(${rb_ios_name} PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 600 LABELS ra2-ios
-                         FIXTURES_REQUIRED rb_ios_sim ENVIRONMENT "RB_IOS_UDID=${RB_IOS_UDID}")
-  endforeach()
-  # Lane P8: touch input in the Simulator app: main's touch tests (tests/touch_input.py) and the pinch zoom
-  # (zoom_input.py pinch), through tools/ra2_skirmish_wrap.py with RA2.app as its binary (RB_BINARY=tools/ra2_ios_sim.sh): the
-  # scripted fingers go through the host's SDL touch path inside the iOS app.
-  foreach(rb_touch_case IN ITEMS "touch-two-finger|touch_input.py|--case,two-finger" "touch-attack-move|touch_input.py|--case,attack-move"
-                                 "touch-team-hold|touch_input.py|--case,team-hold" "touch-cross-classic|touch_input.py|--case,cross-classic"
-                                 "zoom-pinch|zoom_input.py|--case,pinch")
-    string(REPLACE "|" ";" rb_parts "${rb_touch_case}")
-    list(GET rb_parts 0 rb_name)
-    list(GET rb_parts 1 rb_script)
-    list(GET rb_parts 2 rb_args)
-    string(REPLACE "," ";" rb_args "${rb_args}")
-    add_test(NAME ra2-ios-sim-${rb_name} COMMAND "${RB_PYTHON3}" -B "${RB_ROOT}/tests/${rb_script}" ${rb_args}
-             --binary "${RB_DIR}/tools/ra2_skirmish_wrap.py" --data-dir "${RB_DATA_DIR}" --game-exe "${RB_GAME_EXE}"
-             --log "${CMAKE_CURRENT_BINARY_DIR}/tests/ios-${rb_name}.log")
-    set_tests_properties(ra2-ios-sim-${rb_name} PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 600 LABELS ra2-ios
-                         FIXTURES_REQUIRED ra2_ios_sim
-                         ENVIRONMENT "RB_IOS_UDID=${RB_IOS_UDID};RB_BINARY=${RB_DIR}/tools/ra2_ios_sim.sh")
-  endforeach()
 endif()

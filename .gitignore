@@ -15,7 +15,7 @@ __pycache__/
 *.dll
 *.sav
 *.SAV
-# The binary release (packaging/make_release.sh)
+# The binary release (packaging/make_release_android.sh)
 /dist/
 # The Android app's Gradle state and outputs (build.sh android)
 /android/.gradle/

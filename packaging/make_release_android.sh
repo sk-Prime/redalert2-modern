@@ -7,8 +7,8 @@
 #
 #   packaging/make_release_android.sh [--no-build] [--allow-dirty] [--game-exe <game.exe>] [--yr-exe <gamemd.exe>]
 #
-# Runs on the Mac, after make_release.sh (which empties dist/). Needs what build.sh android needs (docs/ANDROID.md) and
-# the release key, which is never in the repository:
+# Runs on a macOS or Linux host. Needs what build.sh android needs (docs/ANDROID.md) and the release key,
+# which is never in the repository:
 #
 #   RA2_ANDROID_KEYSTORE        the PKCS#12 keystore (alias ra2)
 #   RA2_ANDROID_KEYSTORE_PASS   a file holding its password
@@ -46,7 +46,14 @@ for exe in "$game_exe" "$yr_exe"; do
   [[ -z "$exe" || -f "$exe" ]] || die "no file at $exe"
 done
 
-sdk="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+sdk="${ANDROID_HOME:-}"
+if [[ -z "$sdk" || ! -d "$sdk" ]]; then
+  sdk=""
+  for c in "$HOME/Library/Android/sdk" "$HOME/Android/Sdk"; do
+    [[ -d "$c" ]] && { sdk="$c"; break; }
+  done
+fi
+[[ -n "$sdk" ]] || die "no Android SDK (set ANDROID_HOME, or install one at ~/Library/Android/sdk or ~/Android/Sdk)"
 tools=$(ls -d "$sdk"/build-tools/* 2>/dev/null | sort -V | tail -1 || true)
 [[ -x "$tools/apksigner" && -x "$tools/zipalign" && -x "$tools/aapt2" ]] || die "no Android build tools under $sdk (set ANDROID_HOME)"
 ndk="${ANDROID_NDK_HOME:-}"
@@ -123,5 +130,5 @@ for exe in "$game_exe" "$yr_exe"; do
 done
 
 /bin/cp -f "$out" dist/RA2-android-arm64.apk
-(cd dist && shasum -a 256 RA2-android-arm64.apk >| SHA256SUMS-android.txt)
+(cd dist && { if command -v sha256sum >/dev/null 2>&1; then sha256sum RA2-android-arm64.apk; else shasum -a 256 RA2-android-arm64.apk; fi; } > SHA256SUMS-android.txt)
 say "Wrote dist/RA2-android-arm64.apk ($(du -h dist/RA2-android-arm64.apk | cut -f1 | tr -d ' ')), RA2 $version"

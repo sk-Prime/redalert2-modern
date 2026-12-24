@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# The native x86_64 Linux build (lane L1), included by CMakeLists.txt when the target is Linux: Red Alert 2, Yuri's
-# Revenge (yr/yr.cmake) and the combined app (yr/combined.cmake). The games' units, the port and the SDL3 host are
-# the macOS build's sources: Linux is LP64 like the Mac, so the units take the Mac's flags without -arch arm64
-# (ra2_probe.py --target linux). ELF names carry no leading underscore, as Windows COFF, so the sources that name
-# symbols in assembler labels are compiled from the Windows build's copies (tools/coff_asm_labels.py,
-# yr/tools/yr_coff.py) and the link tools read them as on Windows; C++ names keep the Itanium (Mac) mangling.
-# platform/linux/host_linux.cpp and port/src/os_linux.cpp are the host's and the port's operating-system services.
-# SDL3 is the installed package (find_package), the C++ runtime the distribution's libc++ (CMakeLists.txt).
+# The ELF/Linux lane (lane L1), included by CMakeLists.txt for the Android target: Red Alert 2, Yuri's
+# Revenge (yr/yr.cmake) and the combined app (yr/combined.cmake) on Android/bionic (arm64-v8a). The games' units,
+# the port and the SDL3 host are the same sources as the other native builds: LP64, so the units take the Mac's
+# flags without -arch arm64 (ra2_probe.py --target android). ELF names carry no leading underscore, as Windows
+# COFF, so the sources that name symbols in assembler labels are compiled from the Windows build's copies
+# (tools/coff_asm_labels.py, yr/tools/yr_coff.py) and the link tools read them as on Windows; C++ names keep the
+# Itanium (Mac) mangling. port/src/os_linux.cpp is the port's operating-system services (its Android/bionic
+# parts). SDL3 is built from source (RA2_SDL_SOURCE in CMakeLists.txt).
 if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
   # The units' VC6 dialect (-fms-extensions, -fwritable-strings, -fdelayed-template-parsing ...) is clang's.
   message(FATAL_ERROR "the Linux build needs clang and clang++ (got ${CMAKE_C_COMPILER_ID} / ${CMAKE_CXX_COMPILER_ID}): "
@@ -24,7 +24,7 @@ endif()
 
 # Native sources name symbols in the Mach-O spelling (a leading underscore) in their assembler labels: each is
 # compiled from a copy with that underscore dropped (tools/coff_asm_labels.py, the Windows build's
-# ra2_windows_coff_sources in cmake/windows.cmake), under the build folder's coff/. The generated units' copies are
+# ra2_windows_coff_sources below), under the build folder's coff/. The generated units' copies are
 # made by ra2/ra2.cmake (yr/tools/yr_coff.py).
 # <out_var> gets the compiled list of the tracked sources given.
 function(ra2_linux_elf_sources out_var)
@@ -50,8 +50,8 @@ function(ra2_windows_coff_sources out_var)
   set(${out_var} "${compiled}" PARENT_SCOPE)
 endfunction()
 
-# The port's UTF-16 strings (storage.cpp) on libc++, which no longer has generic character traits: the Windows build's
-# specialisation (platform/win/port_compat.h), force-included.
+# The port's UTF-16 strings (storage.cpp) on libc++, which no longer has generic character traits: the
+# character-traits specialisation, force-included.
 target_compile_options(ra2_port PRIVATE "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/port/include/ra2port/linux_char_traits.hpp")
 
 # The library whose exports link_closure.py counts as system besides those the compiler's driver links (glibc,
@@ -77,8 +77,6 @@ find_package(ZLIB REQUIRED)
 # original sqrtf@GLIBC_2.2.5 (port/src/os_linux.cpp, __wrap_sqrtf), not the GLIBC_2.43 version.
 function(ra2_linux_game_link target alias_list)
   target_link_options(${target} PRIVATE -fuse-ld=lld "LINKER:--allow-multiple-definition" "-Wl,@${alias_list}")
-  if(NOT RA2_ANDROID)   # Android (lane A1): bionic's sqrtf has no versions to choose between
-    target_link_options(${target} PRIVATE "LINKER:--wrap=sqrtf")
-  endif()
+  # Android (lane A1): bionic's sqrtf has no versions to choose between, so no --wrap=sqrtf here.
   target_link_libraries(${target} PRIVATE ZLIB::ZLIB)
 endfunction()
