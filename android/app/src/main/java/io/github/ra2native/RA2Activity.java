@@ -13,15 +13,19 @@ import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.database.Cursor;
+import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.util.Log;
 import android.view.DisplayCutout;
 import android.view.HapticFeedbackConstants;
 import android.view.RoundedCorner;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.widget.TextView;
 
 import org.libsdl.app.SDLActivity;
@@ -80,11 +84,59 @@ public class RA2Activity extends SDLActivity {
         });
     }
 
-    // From the game's thread (host_android.cpp hostos::usable_rect, lane A3): the screen's edges the game keeps clear,
-    // in the window's pixels, left, top, right, bottom: the camera cut-out's safe insets, and left and right the
-    // rounded corners' radii (a corner's curve ends that far in from the side, so the picture's corners, the Skip
-    // button and the touch controls stay whole). Not SDL's safe area: that also takes the back gesture's strips at
-    // both sides, which the game can use. All zero before the window is attached.
+    // Hide the system bars (status and navigation; lane A4, the user's Redmi Note 14 report on Android 17 with
+    // gesture navigation: the bar covered more than half the bottom command bar). SDLActivity hides them only
+    // with the deprecated setSystemUiVisibility flags, and only when the SDL window asks for fullscreen;
+    // Android 15 and later (this app targets SDK 37) enforce edge-to-edge and largely ignore those flags, so
+    // the game drew behind the bar. The modern API (30 and later) is WindowInsetsController: the decor fits no
+    // system windows, the bars are hidden, and a swipe brings them back transiently
+    // (BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE), as a game should. Applied at create (again posted, after
+    // SDLActivity's own window-style message of that create has run) and whenever the window regains focus
+    // (returning from the folder picker, a dialog or the background). screenInsets() below keeps the layout
+    // clear of the bars while they are showing, so a bar that is up -- a transient reveal, or one an OEM will
+    // not hide -- shrinks the picture above it instead of covering the command bar.
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        // Before super.onCreate sets the content view, so the window is laid out edge to edge from the start.
+        if (Build.VERSION.SDK_INT >= 30 && getWindow() != null) getWindow().setDecorFitsSystemWindows(false);
+        super.onCreate(savedInstanceState);
+        hideSystemBars();
+        if (getWindow() != null) getWindow().getDecorView().post(this::hideSystemBars);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideSystemBars();
+    }
+
+    private void hideSystemBars() {
+        Window window = getWindow();
+        if (window == null) return;
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.systemBars());
+            }
+        } else {
+            // API 28-29 (the minimum): the immersive-sticky flags SDLActivity itself uses for a fullscreen SDL window.
+            window.getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        }
+    }
+
+    // From the game's thread (host_android.cpp hostos::usable_rect, lane A3; the system bars lane A4): the screen's
+    // edges the game keeps clear, in the window's pixels, left, top, right, bottom: the camera cut-out's safe
+    // insets, the system bars' insets while they are showing (status and navigation, so a bar covering an edge
+    // never covers the picture; hidden -- the usual state, hideSystemBars above -- they take nothing), and left
+    // and right the rounded corners' radii (a corner's curve ends that far in from the side, so the picture's
+    // corners, the Skip button and the touch controls stay whole). Not SDL's safe area, and not the mandatory
+    // system gesture strips: those swipe-from-the-edge gestures (home, back) stay the system's at the very edge,
+    // which the game can use. Not the IME either: SDL resizes for the on-screen keyboard itself. All zero before
+    // the window is attached.
     // Landscape whatever SDL asks (lane A3): SDL turns its orientation hint into "user landscape", which a phone locked
     // upright, or one started behind the lock screen, can keep upright; the manifest's sensorLandscape ignores the lock.
     @Override
@@ -104,6 +156,20 @@ public class RA2Activity extends SDLActivity {
             r[1] = cut.getSafeInsetTop();
             r[2] = cut.getSafeInsetRight();
             r[3] = cut.getSafeInsetBottom();
+        }
+        // The system bars while they show (lane A4): their visible insets, per edge, over the cut-out's.
+        Insets bars = null;
+        if (Build.VERSION.SDK_INT >= 30) {
+            int type = WindowInsets.Type.systemBars();
+            if (in.isVisible(type)) bars = in.getInsets(type);
+        } else {
+            bars = in.getSystemWindowInsets();
+        }
+        if (bars != null) {
+            r[0] = Math.max(r[0], bars.left);
+            r[1] = Math.max(r[1], bars.top);
+            r[2] = Math.max(r[2], bars.right);
+            r[3] = Math.max(r[3], bars.bottom);
         }
         if (Build.VERSION.SDK_INT >= 31) {
             int[][] corners = {{RoundedCorner.POSITION_TOP_LEFT, RoundedCorner.POSITION_BOTTOM_LEFT},
