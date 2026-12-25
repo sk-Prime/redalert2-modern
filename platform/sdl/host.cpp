@@ -280,7 +280,7 @@ bool dialog_box_shown(int *w, int *h);
 
 // The touch controls (Scout1248): on where the screen is touched (iOS; Linux from its first touch,
 // touch_at_first_touch), or with RA2_NATIVE_TOUCH_UI=1 (tests). A ribbon of toggles down the
-// sidebar's right edge, opening bottom to top from its toggle cell (a column of
+// screen's left edge, opening bottom to top from its toggle cell (a column of
 // 44-point buttons ran off the bottom of a landscape phone; 26-point cells stop above the
 // command bar, layout_ribbon):
 // force fire (Ctrl), force move (Alt), add to the selection (Shift) stay held while on;
@@ -988,8 +988,8 @@ hostos::Rect keys_rect()
     return hostos::Rect{usable.x + margin, usable.y + margin, left >= wide + 2 * margin ? wide : bar, bar};
 }
 // The toggles' places in window points (the Mac's drawn controls, tests): a slim ribbon strip
-// at the window's right edge, just after (right of) the sidebar panel in play; the floating
-// Skip button at its top right, Keys at its top left in the menus (keys_rect; never shown with the toolbar).
+// at the window's left edge in play; the floating Skip button at its top right, Keys at its
+// top left in the menus (keys_rect; never shown with the toolbar).
 // The strip's bottom cell is the toggle (kRibbonButton); the items stack above it in toggles[]
 // order (FIRE first, just above the toggle), opening bottom to top. The rects are made by
 // layout_ribbon() at the end of update_layout() (not here, not per frame): 26-point cells
@@ -1006,14 +1006,6 @@ void layout_ribbon()
     for (int i = 0; i < kToggleCount; ++i)
         if (!keys_hidden(i)) visible[nvis++] = i;
     int cells = nvis + 1;                                   // the toggle cell, then the items above it
-    // The sidebar panel's right edge in window points (through the layout's regions, so split,
-    // zoom and scaled layouts put the strip beside the panel as shown); the picture's right
-    // edge when that lands outside the usable area (a dialog box layout).
-    float side_fx = 0, side_fy = 0;
-    game_to_window((float)pic_w, 0, &side_fx, &side_fy);
-    double side_right = (double)side_fx;
-    if (!(side_right > usable.x && side_right <= usable.x + usable.w))
-        side_right = picture.w > 0 ? picture.x + picture.w : usable.x + usable.w;
     // The bottom the strip stands on: the command bar's top edge under the tactical area.
     double bottom = usable.y + usable.h;
     if (picture.h > 0) bottom = SDL_min(bottom, picture.y + picture.h);
@@ -1026,10 +1018,7 @@ void layout_ribbon()
     bottom -= 8 * k;
     double cell = SDL_clamp((bottom - (usable.y + edge)) / cells, 16 * k, 26 * k);
     double panel_h = cells * cell, panel_y = bottom - panel_h;
-    // Right of the sidebar panel; kept inside the usable area, so on a full-bleed landscape
-    // picture (the sidebar already ends at the usable area's right edge) the strip hugs that
-    // edge instead of running off the window.
-    double panel_x = SDL_clamp(side_right + edge, usable.x + edge, usable.x + usable.w - edge - cell);
+    double panel_x = usable.x + edge;                       // the usable area's left edge
     ribbon_panel = hostos::Rect{panel_x, panel_y, cell, panel_h};
     ribbon_header = hostos::Rect{panel_x, bottom - cell, cell, cell};
     ribbon_handle = ribbon_header;                          // collapsed: that bottom cell alone
@@ -1037,8 +1026,8 @@ void layout_ribbon()
     for (int slot = 0; slot < nvis; ++slot)
         ribbon_buttons[visible[slot]] =
             hostos::Rect{panel_x, bottom - (slot + 2) * cell, cell, cell};
-    log_layout("host: layout: ribbon strip %.0f,%.0f %.0fx%.0f, cells %.0f points x %d, sidebar right edge %.0f\n",
-               panel_x, panel_y, cell, panel_h, cell, cells, side_right);
+    log_layout("host: layout: ribbon strip %.0f,%.0f %.0fx%.0f, cells %.0f points x %d at the usable area's left edge %.0f\n",
+               panel_x, panel_y, cell, panel_h, cell, cells, usable.x);
 }
 // The ribbon's icons decoded to textures (once, at their first drawing: the renderer is there).
 // Nearest scaling keeps the pixel art crisp at button size. A failed decode leaves the texture
@@ -2644,7 +2633,7 @@ void draw_overlay(float density)
         SDL_SetRenderScale(renderer, 1, 1);
     };
     if (controls == Controls::play) {
-        // The ribbon strip (layout_ribbon: rects as laid out) down the sidebar panel's right
+        // The ribbon strip (layout_ribbon: rects as laid out) down the screen's left
         // edge: the toggle cell at its bottom, the items' icons above it (FIRE first),
         // opening bottom to top; collapsed, the toggle cell alone, red with a gold dot while
         // a mode is on, so a held Fire/Move/Add/A-Move is never invisible. The icons are
