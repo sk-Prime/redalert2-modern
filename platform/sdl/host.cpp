@@ -366,6 +366,7 @@ Controls controls = Controls::none;
 constexpr Uint64 kModeReleaseMs = 250;
 Uint64 mode_release_ms = 0;   // when the one-shot modes go off (release_modes; 0: not due)
 bool oneshot_orders = false;  // Enhancements > One-shot orders (off by default) (ra2_host_set_touch_oneshot)
+int cheat_money = 0;          // Enhancements > Money cheat amount per press (0: off) (ra2_host_set_cheat_money)
 bool text_input_on = false;
 // The on-screen keyboard put away with the Keys button (lane C13, user: no way to dismiss it):
 // while set, an edit control's focus does not bring it back. Cleared when the focus leaves the
@@ -376,6 +377,7 @@ uintptr_t top_dialog = 0;      // the topmost dialog last seen (a change is a sc
 SDL_TouchID const script_touch = 0x5C5D;   // scripted fingers: coordinates in game pixels
 SDL_FingerID toggle_finger = 0;            // the finger that pressed a toggle (its gesture is the toggle's)
 bool ribbon_mouse_down = false;            // a mouse press that began on the ribbon (its release is the ribbon's too)
+bool cheat_mouse_down = false;             // a mouse press that began on the money cheat's $ button
 Uint32 const kScriptedToolbar = SDL_EVENT_USER + 0x5C;   // input script "toolbar ITEM" (never pushed to SDL)
 Uint32 const kScriptedZoom = SDL_EVENT_USER + 0x5D;      // input script "zoom FACTOR X Y" (lane C16)
 Uint32 const kScriptedMapCheck = SDL_EVENT_USER + 0x5E;  // input script "mapcheck" (lane C16)
@@ -1653,6 +1655,28 @@ bool touch_snap(float *x, float *y)
     *y = (float)(b[1] + b[3] / 2);
     return true;
 }
+// The money cheat's $ button (Enhancements > Money cheat): just right of the native command bar's
+// rightmost button, in window points (cheat_rect's game pixels through the layout). Zero-size when
+// the cheat is off, not in play, or the bar shows no buttons (closed thumb, a menu).
+hostos::Rect cheat_rect()
+{
+    if (cheat_money <= 0 || controls != Controls::play) return hostos::Rect{0, 0, 0, 0};
+    int r[4 * 16];
+    int n = ra2_native_command_bar_buttons(r, 16);
+    if (n <= 0) return hostos::Rect{0, 0, 0, 0};
+    int right = 0, top = r[1], h = r[3];
+    for (int i = 0; i < n; ++i) {
+        right = SDL_max(right, r[4 * i] + r[4 * i + 2]);
+        top = SDL_min(top, r[4 * i + 1]);
+        h = SDL_max(h, r[4 * i + 3]);
+    }
+    if (h <= 0) h = 32;
+    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    game_to_window((float)(right + 4), (float)top, &x0, &y0);
+    game_to_window((float)(right + 4 + h), (float)(top + h), &x1, &y1);
+    if (x1 <= x0 || y1 <= y0) return hostos::Rect{0, 0, 0, 0};
+    return hostos::Rect{x0, y0, x1 - x0, y1 - y0};
+}
 const touch::Output touch_out = {touch_move, touch_button, touch_pan_logged, touch_wheel_logged, touch_zoom,
                                  touch_team_button, touch_snap};
 
@@ -1767,7 +1791,7 @@ void press_toggle(int i);
 // yr/glue/yr_app_hooks.cpp; the weak default has none), run by the next frame() on the game's
 // thread, as a hotkey's command runs from the game loop.
 extern "C" __attribute__((weak)) int ra2_native_command(const char *) { return 0; }
-std::vector<const char *> pending_commands;
+std::vector<std::string> pending_commands;   // owned: a queued name may be built (CheatMoney10000)
 void queue_command(const char *name)
 {
     fprintf(stderr, "host: command %s queued\n", name);
@@ -2059,6 +2083,17 @@ void use_mouse(bool mouse)
     fprintf(stderr, "host: %s\n", mouse ? "a mouse is the pointer: the game's cursor shown" : "a touch: the game's cursor hidden");
     if (mouse) { ra2_native_show_game_cursor(); SDL_HideCursor(); }
 }
+// The money cheat's $ button pressed (finger or mouse): queue the amount for the game's thread
+// (ra2_native_command's CheatMoney<amount>), never in a network game (it would desync the players).
+void press_cheat_money()
+{
+    if (cheat_money <= 0) return;
+    if (ra2_native_network_game()) {
+        fprintf(stderr, "host: money cheat refused in a network game\n");
+        return;
+    }
+    queue_command(("CheatMoney" + std::to_string(cheat_money)).c_str());
+}
 void finger_event(SDL_TouchFingerEvent const &f, Uint32 type)
 {
     if (type == SDL_EVENT_FINGER_DOWN && touch_ui) use_mouse(false);
@@ -2106,6 +2141,13 @@ void finger_event(SDL_TouchFingerEvent const &f, Uint32 type)
             if (t != -1) {
                 toggle_finger = f.fingerID;
                 toolbar_tapped(t);
+                return;
+            }
+            // The money cheat's $ button is the finger's too (cheat_rect; play only).
+            hostos::Rect cr = cheat_rect();
+            if (cr.w > 0 && wx >= cr.x && wx < cr.x + cr.w && wy >= cr.y && wy < cr.y + cr.h) {
+                press_cheat_money();
+                toggle_finger = f.fingerID;
                 return;
             }
             // A finger on the glass toolbar is its button's (the button's own action presses
@@ -2395,6 +2437,22 @@ void pump_events()
             if (!scripted && mouse_from_touch(e)) break;
             clamp_to_picture(e.button.x, e.button.y);
             if (e.button.button != SDL_BUTTON_LEFT && e.button.button != SDL_BUTTON_RIGHT) break;
+            // The money cheat's $ button first (cheat_rect, at the raw window place), then the ribbon.
+            if (!scripted && e.button.which != SDL_PEN_MOUSEID && touch_ui && !system_toolbar) {
+                hostos::Rect cr = cheat_rect();
+                bool on_cheat = cr.w > 0 && raw_x >= cr.x && raw_x < cr.x + cr.w && raw_y >= cr.y && raw_y < cr.y + cr.h;
+                if (on_cheat) {
+                    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                        if (e.button.button == SDL_BUTTON_LEFT) press_cheat_money();
+                        cheat_mouse_down = true;
+                    }
+                    break;
+                }
+                if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && cheat_mouse_down) {
+                    cheat_mouse_down = false;
+                    break;
+                }
+            }
             // A mouse press on the ribbon is the button's, not the map's under it (as a finger's
             // is, finger_event): only the drawn ribbon's (toggle_at is -1 with the glass toolbar).
             // Tested at the button's raw window place: the ribbon stands at the screen's left
@@ -2687,6 +2745,13 @@ void draw_overlay(float density)
             if (mode_on)
                 fill_box(hostos::Rect{ribbon_handle.x + ribbon_handle.w - 12 * upp, ribbon_handle.y + 4 * upp, 8 * upp, 8 * upp},
                          230, 200, 60, 255);
+        }
+        // The money cheat's $ button at the native bar's right end (cheat_rect; Enhancements > Money cheat).
+        hostos::Rect cr = cheat_rect();
+        if (cr.w > 0) {
+            fill_box(cr, 0, 0, 0, 170);
+            border_box(cr);
+            draw_text(cr, "$");
         }
     } else {
         int first = 0, count = shown_buttons(&first);
@@ -3814,10 +3879,10 @@ void frame(int number)
     }
     // The toolbar's queued game commands, and the one-shot modes' release.
     if (!pending_commands.empty()) {
-        std::vector<const char *> run;
+        std::vector<std::string> run;
         run.swap(pending_commands);
-        for (const char *name : run)
-            fprintf(stderr, "host: command %s %s\n", name, ra2_native_command(name) ? "run" : "not in this build");
+        for (const std::string &name : run)
+            fprintf(stderr, "host: command %s %s\n", name.c_str(), ra2_native_command(name.c_str()) ? "run" : "not in this build");
     }
     if (mode_release_ms && SDL_GetTicks() >= mode_release_ms) {
         mode_release_ms = 0;
@@ -4256,6 +4321,12 @@ void ra2_host_set_touch_oneshot(bool on)
 {
     if (on != oneshot_orders) fprintf(stderr, "touch: one-shot orders %s\n", on ? "on" : "off");
     oneshot_orders = on;
+}
+// Enhancements > Money cheat (enhancements.cpp apply): the $ button's amount per press (0: off).
+void ra2_host_set_cheat_money(int amount)
+{
+    cheat_money = amount > 0 ? amount : 0;
+    redraw();
 }
 
 void ra2_install_sdl_host()

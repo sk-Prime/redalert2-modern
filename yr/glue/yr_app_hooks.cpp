@@ -307,6 +307,13 @@ extern "C" int ra2_native_command(const char * name)
 {
 	if (!name) return 0;
 	if (IgnoreInput) return 1;
+	// The money cheat (platform/sdl/host.cpp press_cheat_money, Enhancements > Money cheat):
+	// CheatMoney<amount> adds to the local player's funds (the game's Refund_Money).
+	if (!strncmp(name, "CheatMoney", 10)) {
+		int amount = atoi(name + 10);
+		if (PlayerPtr) PlayerPtr->Refund_Money(amount > 0 ? amount : 1000);
+		return 1;
+	}
 	for (int i = 0; i < AllCommands.Count(); ++i) {
 		CommandClass const * command = AllCommands[i];
 		if (command && !strcmp(command->Get_Unique_Name(), name)) {

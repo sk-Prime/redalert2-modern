@@ -36,6 +36,7 @@ bool ra2_host_touch();
 bool ra2_host_touch_controls();
 void ra2_host_set_touch_hold(int ms);
 void ra2_host_set_touch_oneshot(bool on);
+void ra2_host_set_cheat_money(int amount);
 
 // The host's fullscreen shortcut (host.cpp): Alt+Return on Windows, the Command key's on the Mac.
 // Linux (lane L7) names Alt+Return too: host.cpp takes it everywhere, and the desktop keeps the
@@ -132,6 +133,11 @@ const std::vector<Row> &rows()
         // look: the Enhanced preset leaves it alone.
         {"focuspause", "Pause when unfocused", "Stop the game while another window is in front, as the original does. Off: it keeps playing.",
          {"on", "off"}, {"On", "Off"}, true},
+        // Money cheat: a $ button at the command bar's right end in play; each press adds the amount
+        // to your funds (the game's Refund_Money on the game thread, host.cpp press_cheat_money).
+        // Off by default and in the Original preset; never in a network game (it would desync).
+        {"cheatmoney", "Money cheat", "A $ button in the bottom bar in play: each press adds this much money.",
+         {"off", "1000", "10000", "100000"}, {"Off", "$1,000", "$10,000", "$100,000"}, true},
     };
     return r;
 }
@@ -144,7 +150,7 @@ const std::map<std::string, std::string> &preset_values(bool enhanced)
                                                                          {"zoomgestures", "off"},
                                                                          {"tapclear", "off"}, {"holdtime", "400"}, {"oneshot", "off"},
                                                                          {"bugfixes", "off"}, {"moviescale", "off"},
-                                                                         {"focuspause", "on"}};
+                                                                         {"focuspause", "on"}, {"cheatmoney", "off"}};
     static const std::map<std::string, std::string> better = {{"vsync", "on"}, {"scaling", "smooth"}, {"menufill", "backdrop"},
                                                                        {"queuefive", "on"}, {"hdvehicles", "2"}, {"bugfixes", "on"},
                                                                        {"moviescale", "on"}};
@@ -227,6 +233,7 @@ void apply()
     ra2_host_set_focus_pause(current["focuspause"] == "on");
     ra2_host_set_touch_hold(atoi(current["holdtime"].c_str()));
     ra2_host_set_touch_oneshot(current["oneshot"] == "on");
+    ra2_host_set_cheat_money(atoi(current["cheatmoney"].c_str()));
 }
 
 void load()
