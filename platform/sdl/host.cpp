@@ -279,8 +279,8 @@ bool menu_like();                 // a menu, or a scenario's loading screen, is 
 bool dialog_box_shown(int *w, int *h);
 
 // The touch controls (Scout1248): on where the screen is touched (iOS; Linux from its first touch,
-// touch_at_first_touch), or with RA2_NATIVE_TOUCH_UI=1 (tests). A ribbon of toggles down the map's
-// right edge, before the sidebar panel, opening bottom to top from its toggle cell (a column of
+// touch_at_first_touch), or with RA2_NATIVE_TOUCH_UI=1 (tests). A ribbon of toggles down the
+// sidebar's right edge, opening bottom to top from its toggle cell (a column of
 // 44-point buttons ran off the bottom of a landscape phone; 26-point cells stop above the
 // command bar, layout_ribbon):
 // force fire (Ctrl), force move (Alt), add to the selection (Shift) stay held while on;
@@ -323,8 +323,9 @@ Toggle toggles[] = {{"FIRE", 0x11, false}, {"MOVE", 0x12, false}, {"ADD", 0x10, 
 // map with Enhancements > One-shot orders on (the default; release_modes; user: they stayed on
 // after use). Add always stays on, so several units can be added one tap at a time (PR 11 review).
 // PC (after Base, likewise appended so the numbers stay) is PC Mode (press_toggle): while on, a
-// pointer behaves exactly like a PC mouse (cursor shown, drags select instead of panning).
-// Off each session; the session's real-mouse detection (mouse_active) shows the cursor too.
+// pointer behaves exactly like a PC mouse (the game's cursor shown, drags select instead of
+// panning; the system cursor stays hidden, as the game draws its own). Off each session; the
+// session's real-mouse detection (mouse_active) likewise leaves the game's cursor shown.
 constexpr int kToggleCount = 11, kFireToggle = 0, kMoveToggle = 1, kAddToggle = 2, kAttackMove = 3, kGuardItem = 4,
               kKeysToggle = 5, kEscItem = 6, kStopItem = 7, kScatterItem = 8, kBaseItem = 9, kPcToggle = 10;
 bool mouse_active = false;   // a real (non-touch, non-pen, non-scripted) mouse has been used (below)
@@ -987,8 +988,8 @@ hostos::Rect keys_rect()
     return hostos::Rect{usable.x + margin, usable.y + margin, left >= wide + 2 * margin ? wide : bar, bar};
 }
 // The toggles' places in window points (the Mac's drawn controls, tests): a slim ribbon strip
-// down the map's right edge, just before the sidebar panel in play; the floating Skip button at
-// its top right, Keys at its top left in the menus (keys_rect; never shown with the toolbar).
+// at the window's right edge, just after (right of) the sidebar panel in play; the floating
+// Skip button at its top right, Keys at its top left in the menus (keys_rect; never shown with the toolbar).
 // The strip's bottom cell is the toggle (kRibbonButton); the items stack above it in toggles[]
 // order (FIRE first, just above the toggle), opening bottom to top. The rects are made by
 // layout_ribbon() at the end of update_layout() (not here, not per frame): 26-point cells
@@ -1005,14 +1006,14 @@ void layout_ribbon()
     for (int i = 0; i < kToggleCount; ++i)
         if (!keys_hidden(i)) visible[nvis++] = i;
     int cells = nvis + 1;                                   // the toggle cell, then the items above it
-    // The sidebar panel's left edge in window points (through the layout's regions, so split,
-    // zoom and scaled layouts put the strip beside the panel as shown); the picture's own
-    // sidebar fraction when that lands outside the usable area (a dialog box layout).
+    // The sidebar panel's right edge in window points (through the layout's regions, so split,
+    // zoom and scaled layouts put the strip beside the panel as shown); the picture's right
+    // edge when that lands outside the usable area (a dialog box layout).
     float side_fx = 0, side_fy = 0;
-    game_to_window((float)(pic_w - kSidebarWidth), 0, &side_fx, &side_fy);
-    double side_x = (double)side_fx;
-    if (!(side_x > usable.x && side_x <= usable.x + usable.w))
-        side_x = picture.w > 0 ? picture.x + picture.w * (pic_w - kSidebarWidth) / pic_w : usable.x + usable.w;
+    game_to_window((float)pic_w, 0, &side_fx, &side_fy);
+    double side_right = (double)side_fx;
+    if (!(side_right > usable.x && side_right <= usable.x + usable.w))
+        side_right = picture.w > 0 ? picture.x + picture.w : usable.x + usable.w;
     // The bottom the strip stands on: the command bar's top edge under the tactical area.
     double bottom = usable.y + usable.h;
     if (picture.h > 0) bottom = SDL_min(bottom, picture.y + picture.h);
@@ -1025,7 +1026,10 @@ void layout_ribbon()
     bottom -= 8 * k;
     double cell = SDL_clamp((bottom - (usable.y + edge)) / cells, 16 * k, 26 * k);
     double panel_h = cells * cell, panel_y = bottom - panel_h;
-    double panel_x = side_x - edge - cell;
+    // Right of the sidebar panel; kept inside the usable area, so on a full-bleed landscape
+    // picture (the sidebar already ends at the usable area's right edge) the strip hugs that
+    // edge instead of running off the window.
+    double panel_x = SDL_clamp(side_right + edge, usable.x + edge, usable.x + usable.w - edge - cell);
     ribbon_panel = hostos::Rect{panel_x, panel_y, cell, panel_h};
     ribbon_header = hostos::Rect{panel_x, bottom - cell, cell, cell};
     ribbon_handle = ribbon_header;                          // collapsed: that bottom cell alone
@@ -1033,8 +1037,8 @@ void layout_ribbon()
     for (int slot = 0; slot < nvis; ++slot)
         ribbon_buttons[visible[slot]] =
             hostos::Rect{panel_x, bottom - (slot + 2) * cell, cell, cell};
-    log_layout("host: layout: ribbon strip %.0f,%.0f %.0fx%.0f, cells %.0f points x %d, sidebar edge %.0f\n",
-               panel_x, panel_y, cell, panel_h, cell, cells, side_x);
+    log_layout("host: layout: ribbon strip %.0f,%.0f %.0fx%.0f, cells %.0f points x %d, sidebar right edge %.0f\n",
+               panel_x, panel_y, cell, panel_h, cell, cells, side_right);
 }
 // The ribbon's icons decoded to textures (once, at their first drawing: the renderer is there).
 // Nearest scaling keeps the pixel art crisp at button size. A failed decode leaves the texture
@@ -1876,13 +1880,14 @@ void press_toggle(int i)
     } else if (i == kBaseItem) {
         queue_command("CenterBase");
     } else if (i == kPcToggle) {
-        // PC Mode: a pointer behaves exactly like a PC mouse. The cursor shows (the pump stops
-        // hiding the game's, below) and mouse input stops generating touch gestures, so a
-        // mouse drag is the game's selection box, not the touch path's pan. Fingers still
-        // work as touches. The hint is restored when PC Mode goes off.
+        // PC Mode: a pointer behaves exactly like a PC mouse. The game's cursor shows (the
+        // pump stops hiding it, below; the system cursor stays hidden, as the game draws its
+        // own) and mouse input stops generating touch gestures, so a mouse drag is the game's
+        // selection box, not the touch path's pan. Fingers still work as touches. The hint is
+        // restored when PC Mode goes off.
         t.on = !t.on;
         SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, t.on ? "0" : "1");
-        if (t.on) SDL_ShowCursor();
+        if (t.on && touch_ui) SDL_HideCursor();
         fprintf(stderr, "host: pc mode %s (mouse-to-touch events %s)\n", t.on ? "on" : "off", t.on ? "off" : "on");
     } else if (i == kAttackMove) {
         set_attack_move(!t.on);
@@ -2286,17 +2291,20 @@ void pump_events()
             if (input && !ours) continue;
         }
         // A real mouse (a USB/OTG or Bluetooth mouse on a touch host; on Android its events
-        // arrive beside the touches'): the first one shows the game's cursor like a PC's (the
-        // hide call in the pump tick stands down while mouse_active). Touch-emulated mouse
-        // events (which == SDL_TOUCH_MOUSEID) and the pen are not a mouse pointer here.
+        // arrive beside the touches'): the first one leaves the game's own cursor shown (the
+        // hide call in the pump tick stands down while mouse_active) and keeps the system
+        // cursor hidden -- the game draws its cursor, so Android's native pointer must not
+        // show beside it. Touch-emulated mouse events (which == SDL_TOUCH_MOUSEID) and the
+        // pen are not a mouse pointer here.
         if (!scripted && (e.type == SDL_EVENT_MOUSE_MOTION || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
                           e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_MOUSE_WHEEL)) {
             SDL_MouseID which = e.type == SDL_EVENT_MOUSE_MOTION ? e.motion.which
                               : e.type == SDL_EVENT_MOUSE_WHEEL ? e.wheel.which : e.button.which;
             if (which != SDL_TOUCH_MOUSEID && which != SDL_PEN_MOUSEID && !mouse_active) {
                 mouse_active = true;
-                SDL_ShowCursor();
-                fprintf(stderr, "host: mouse pointer active (device %d, event %u): cursor shown\n", (int)which, e.type);
+                if (touch_ui) SDL_HideCursor();
+                fprintf(stderr, "host: mouse pointer active (device %d, event %u): the game's cursor shown, the system cursor hidden\n",
+                        (int)which, e.type);
             }
         }
         if (renderer && !scripted) convert_event(e);
@@ -2636,7 +2644,7 @@ void draw_overlay(float density)
         SDL_SetRenderScale(renderer, 1, 1);
     };
     if (controls == Controls::play) {
-        // The ribbon strip (layout_ribbon: rects as laid out) down the sidebar panel's left
+        // The ribbon strip (layout_ribbon: rects as laid out) down the sidebar panel's right
         // edge: the toggle cell at its bottom, the items' icons above it (FIRE first),
         // opening bottom to top; collapsed, the toggle cell alone, red with a gold dot while
         // a mode is on, so a held Fire/Move/Add/A-Move is never invisible. The icons are
@@ -3384,7 +3392,9 @@ namespace {
 
 void set_relative_cursor(bool show)
 {
-    if (show) SDL_ShowCursor(); else SDL_HideCursor();
+    // The game draws its own cursor: on a touch host with a real mouse in use, the system
+    // (Android) pointer stays hidden beside it, whatever the game's ShowCursor count asks.
+    if (show && !(touch_ui && mouse_active)) SDL_ShowCursor(); else SDL_HideCursor();
 }
 
 // Audio: an SDL3 playback stream (stereo, signed 16-bit) that asks the port's
