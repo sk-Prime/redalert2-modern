@@ -1,7 +1,9 @@
 # Android APK build (this repo builds for Android only; the Ubuntu runner is just the build host).
 #
-# Release-signed APKs for both games (RA2YR) and Red Alert 2 alone (RA2) are built on every run
-# and uploaded as artifacts, via packaging/make_release_android.sh (with --ra2 for the alone build).
+# Release-signed APKs for both games (RA2YR) and Red Alert 2 alone (RA2) are built on a v* tag
+# (or a manual dispatch) and uploaded as artifacts, via packaging/make_release_android.sh (with
+# --ra2 for the alone build). Branch pushes do not trigger: a tag push of an already-pushed commit
+# would otherwise build the same commit twice (once per ref).
 # They need the repository secrets RA2_ANDROID_KEYSTORE_BASE64 (base64 of the PKCS#12 keystore,
 # alias ra2), RA2_ANDROID_KEYSTORE_PASS (its password) and RA2_ANDROID_CERT_SHA256 (SHA-256 of its
 # certificate); without them the release steps warn and skip. Manual runs, and publishing a GitHub
@@ -10,7 +12,6 @@ name: Android APK
 
 on:
   push:
-    branches: [main, android-only]
     tags: ['v*']
   workflow_dispatch:
 
