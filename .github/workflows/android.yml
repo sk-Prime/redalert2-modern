@@ -1,12 +1,11 @@
 # Android APK build (this repo builds for Android only; the Ubuntu runner is just the build host).
 #
-# Debug-signed APKs are built on every run and uploaded as artifacts: both games (RA2YR.apk) by
-# default, or Red Alert 2 alone (RA2.apk) when a manual dispatch sets target=ra2. The release-signed
-# APK (packaging/make_release_android.sh for both games, with --ra2 for Red Alert 2 alone) additionally
-# needs the repository secrets RA2_ANDROID_KEYSTORE_BASE64 (base64 of the PKCS#12 keystore, alias ra2),
-# RA2_ANDROID_KEYSTORE_PASS (its password) and RA2_ANDROID_CERT_SHA256 (SHA-256 of its certificate);
-# without them the release step warns and skips. It runs only on v* tags or a manual dispatch with
-# release=true. Manual runs: gh workflow run android.yml -f target=ra2 -f release=true
+# Release-signed APKs for both games (RA2YR) and Red Alert 2 alone (RA2) are built on every run
+# and uploaded as artifacts, via packaging/make_release_android.sh (with --ra2 for the alone build).
+# They need the repository secrets RA2_ANDROID_KEYSTORE_BASE64 (base64 of the PKCS#12 keystore,
+# alias ra2), RA2_ANDROID_KEYSTORE_PASS (its password) and RA2_ANDROID_CERT_SHA256 (SHA-256 of its
+# certificate); without them the release steps warn and skip. Manual runs, and publishing a GitHub
+# Release from a tag's artifacts: gh workflow run android.yml / gh release create vX.Y.Z ...
 name: Android APK
 
 on:
@@ -14,16 +13,6 @@ on:
     branches: [main, android-only]
     tags: ['v*']
   workflow_dispatch:
-    inputs:
-      target:
-        description: 'Which app to build: both games (RA2YR) or Red Alert 2 alone (RA2)'
-        type: choice
-        options: [both, ra2]
-        default: both
-      release:
-        description: 'Also build the release-signed APK (needs repository secrets)'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -105,33 +94,8 @@ jobs:
           tar -xJf toolchains/llvm-mingw.tar.xz -C toolchains
           ls toolchains/
 
-      - name: Build both games (RA2YR.apk)
-        if: github.event_name != 'workflow_dispatch' || inputs.target != 'ra2'
-        run: ./build.sh android
-
-      - name: Upload RA2YR.apk
-        if: github.event_name != 'workflow_dispatch' || inputs.target != 'ra2'
-        uses: actions/upload-artifact@v4
-        with:
-          name: RA2YR-android-arm64-debug
-          path: build/android-one/RA2YR.apk
-          if-no-files-found: error
-
-      - name: Build Red Alert 2 alone (RA2.apk)
-        if: github.event_name == 'workflow_dispatch' && inputs.target == 'ra2'
-        run: ./build.sh android --ra2
-
-      - name: Upload RA2.apk
-        if: github.event_name == 'workflow_dispatch' && inputs.target == 'ra2'
-        uses: actions/upload-artifact@v4
-        with:
-          name: RA2-android-arm64-debug
-          path: build/android/RA2.apk
-          if-no-files-found: error
-
-      - name: Prepare release signing (tag or manual release only)
+      - name: Prepare release signing
         id: release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release)
         env:
           KEYSTORE_B64: ${{ secrets.RA2_ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASS: ${{ secrets.RA2_ANDROID_KEYSTORE_PASS }}
@@ -145,21 +109,24 @@ jobs:
           printf '%s' "$KEYSTORE_PASS" > "$RUNNER_TEMP/keypass.txt"
           echo "have_key=true" >> "$GITHUB_OUTPUT"
 
-      - name: Build release-signed APK
+      - name: Build release-signed APK (both games)
         if: steps.release.outputs.have_key == 'true'
         env:
           RA2_ANDROID_KEYSTORE: ${{ runner.temp }}/release.keystore
           RA2_ANDROID_KEYSTORE_PASS: ${{ runner.temp }}/keypass.txt
           RA2_ANDROID_CERT_SHA256: ${{ secrets.RA2_ANDROID_CERT_SHA256 }}
-        run: |
-          if [[ "${{ inputs.target }}" == "ra2" ]]; then
-            packaging/make_release_android.sh --ra2
-          else
-            packaging/make_release_android.sh
-          fi
+        run: packaging/make_release_android.sh
+
+      - name: Build release-signed APK (Red Alert 2 alone)
+        if: steps.release.outputs.have_key == 'true'
+        env:
+          RA2_ANDROID_KEYSTORE: ${{ runner.temp }}/release.keystore
+          RA2_ANDROID_KEYSTORE_PASS: ${{ runner.temp }}/keypass.txt
+          RA2_ANDROID_CERT_SHA256: ${{ secrets.RA2_ANDROID_CERT_SHA256 }}
+        run: packaging/make_release_android.sh --ra2
 
       - name: Upload release APK (both games)
-        if: steps.release.outputs.have_key == 'true' && inputs.target != 'ra2'
+        if: ${{ !cancelled() && steps.release.outputs.have_key == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: RA2-android-arm64-release
@@ -169,7 +136,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload release APK (Red Alert 2 alone)
-        if: steps.release.outputs.have_key == 'true' && inputs.target == 'ra2'
+        if: ${{ !cancelled() && steps.release.outputs.have_key == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: RA2-alone-android-arm64-release

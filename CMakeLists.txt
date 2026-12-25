@@ -5,7 +5,7 @@
 #   ./build.sh android       (the usual way: configures with the NDK toolchain, builds and packages the APK)
 #   ./build.sh android --ra2 (Red Alert 2 alone)
 cmake_minimum_required(VERSION 3.24)
-project(redalert2_modern VERSION 0.1.12 LANGUAGES C CXX ASM)
+project(redalert2_modern VERSION 0.1.13 LANGUAGES C CXX ASM)
 # This repo builds for Android only (arm64-v8a through the NDK toolchain; build.sh android). The ELF/Linux
 # lane below (RA2_LINUX, cmake/linux.cmake, platform/linux/dialect_linux.hpp, port/src/os_linux.cpp) is not a
 # desktop Linux build: Android is the same ELF build on bionic, and it is what the Android target uses.
