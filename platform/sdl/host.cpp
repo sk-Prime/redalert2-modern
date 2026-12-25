@@ -2305,6 +2305,7 @@ void pump_events()
                               : e.type == SDL_EVENT_MOUSE_WHEEL ? e.wheel.which : e.button.which;
             if (which != SDL_TOUCH_MOUSEID && which != SDL_PEN_MOUSEID) use_mouse(true);
         }
+        const float raw_x = e.button.x, raw_y = e.button.y;     // a mouse button's place in the window
         if (renderer && !scripted) convert_event(e);
         switch (e.type) {
         case SDL_EVENT_QUIT:
@@ -2396,10 +2397,10 @@ void pump_events()
             if (e.button.button != SDL_BUTTON_LEFT && e.button.button != SDL_BUTTON_RIGHT) break;
             // A mouse press on the ribbon is the button's, not the map's under it (as a finger's
             // is, finger_event): only the drawn ribbon's (toggle_at is -1 with the glass toolbar).
+            // Tested at the button's raw window place: the ribbon stands at the screen's left
+            // edge, in the letterbox band the picture conversion clamps away.
             if (!scripted && e.button.which != SDL_PEN_MOUSEID && touch_ui && !system_toolbar) {
-                float wx = 0, wy = 0;
-                game_to_window(e.button.x, e.button.y, &wx, &wy);
-                int hit = toggle_at(wx, wy);
+                int hit = toggle_at(raw_x, raw_y);
                 if (hit != -1) {
                     if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
                         toolbar_tapped(hit);
