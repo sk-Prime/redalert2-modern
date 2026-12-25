@@ -69,6 +69,7 @@ extern "C" __attribute__((weak)) int ra2_native_leave_network_game(void) { retur
 // The touch app hides the game's own cursor, each mouse the game makes once (Scout1249;
 // link/native_touch_cursor.cpp). Weak default: nothing to hide.
 extern "C" __attribute__((weak)) int ra2_native_hide_game_cursor(void) { return 1; }
+extern "C" __attribute__((weak)) int ra2_native_show_game_cursor(void) { return 1; }
 extern "C" int ra2port_last_frame(void);
 extern "C" int ra2port_text_input_wanted(void);   // port/src/user32.cpp: an edit control has the focus
 extern "C" int ra2port_focus_at(int x, int y);   // port/src/user32.cpp: the pixel is on the focused control
@@ -1028,6 +1029,11 @@ void layout_ribbon()
             hostos::Rect{panel_x, bottom - (slot + 2) * cell, cell, cell};
     log_layout("host: layout: ribbon strip %.0f,%.0f %.0fx%.0f, cells %.0f points x %d at the usable area's left edge %.0f\n",
                panel_x, panel_y, cell, panel_h, cell, cells, usable.x);
+    // The column's fit above the command bar, in the form the touch-column test reads (issue 55).
+    float bar_x = 0, bar_y = 0;
+    game_to_window(0, (float)(pic_h - 32), &bar_x, &bar_y);     // the command bar's rows
+    log_layout("host: touch column: %d buttons %d points tall, %d in a column, to %d; the command bar from %d\n",
+               nvis, (int)(cell / k + 0.5), 1, (int)(bottom + 0.5), (int)(bar_y + 0.5));
 }
 // The ribbon's icons decoded to textures (once, at their first drawing: the renderer is there).
 // Nearest scaling keeps the pixel art crisp at button size. A failed decode leaves the texture
@@ -1781,7 +1787,7 @@ void toolbar_tapped(int i)
             return;
         }
         ribbon_open = !ribbon_open;
-        fprintf(stderr, "host: ribbon %s\n", ribbon_open ? "expanded" : "collapsed");
+        fprintf(stderr, "host: touch column %s\n", ribbon_open ? "shown" : "hidden");
         redraw();
         return;
     }
@@ -1872,12 +1878,13 @@ void press_toggle(int i)
         // PC Mode: a pointer behaves exactly like a PC mouse. The game's cursor shows (the
         // pump stops hiding it, below; the system cursor stays hidden, as the game draws its
         // own) and mouse input stops generating touch gestures, so a mouse drag is the game's
-        // selection box, not the touch path's pan. Fingers still work as touches. The hint is
-        // restored when PC Mode goes off.
+        // selection box, not the touch path's pan. Fingers still work as touches. Mouse-to-touch
+        // events stay off either way (issue 56: SDL's emulation dropped a press as the finger's
+        // and panned in place of the selection box).
         t.on = !t.on;
-        SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, t.on ? "0" : "1");
+        SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
         if (t.on && touch_ui) SDL_HideCursor();
-        fprintf(stderr, "host: pc mode %s (mouse-to-touch events %s)\n", t.on ? "on" : "off", t.on ? "off" : "on");
+        fprintf(stderr, "host: pc mode %s (mouse-to-touch events off)\n", t.on ? "on" : "off");
     } else if (i == kAttackMove) {
         set_attack_move(!t.on);
         return;
@@ -2043,8 +2050,18 @@ bool mouse_from_touch(SDL_Event const &e)
     return false;
 #endif
 }
+// The pointer in use changed (issue 56). touch_auto and a desktop show the game's cursor always.
+void use_mouse(bool mouse)
+{
+    if (mouse == mouse_active) return;
+    mouse_active = mouse;
+    if (!touch_ui || touch_auto) return;
+    fprintf(stderr, "host: %s\n", mouse ? "a mouse is the pointer: the game's cursor shown" : "a touch: the game's cursor hidden");
+    if (mouse) { ra2_native_show_game_cursor(); SDL_HideCursor(); }
+}
 void finger_event(SDL_TouchFingerEvent const &f, Uint32 type)
 {
+    if (type == SDL_EVENT_FINGER_DOWN && touch_ui) use_mouse(false);
     bool scripted = f.touchID == script_touch;
     if (scripted && type == SDL_EVENT_FINGER_DOWN && scripted_count < 10) scripted_down[scripted_count++] = f.fingerID;
     if (scripted && (type == SDL_EVENT_FINGER_UP || type == SDL_EVENT_FINGER_CANCELED))
@@ -2072,11 +2089,8 @@ void finger_event(SDL_TouchFingerEvent const &f, Uint32 type)
             fprintf(stderr, "host: pc mode: finger from touch %lld (device type %d, %s)\n",
                     (long long)f.touchID, (int)SDL_GetTouchDeviceType(f.touchID), name ? name : "?");
         }
-        // A finger takes over from an auto-detected mouse (PC Mode itself stays on).
-        if (direct && mouse_active) {
-            mouse_active = false;
-            fprintf(stderr, "host: touch takes over: mouse pointer off\n");
-        }
+        // A finger takes over from an auto-detected mouse (PC Mode itself stays on): use_mouse(false)
+        // at this finger's head, above.
     }
     if (!scripted && (!touch_ui || !direct)) return;
     if (direct) count_direct_finger(f, type);
@@ -2289,12 +2303,7 @@ void pump_events()
                           e.type == SDL_EVENT_MOUSE_BUTTON_UP || e.type == SDL_EVENT_MOUSE_WHEEL)) {
             SDL_MouseID which = e.type == SDL_EVENT_MOUSE_MOTION ? e.motion.which
                               : e.type == SDL_EVENT_MOUSE_WHEEL ? e.wheel.which : e.button.which;
-            if (which != SDL_TOUCH_MOUSEID && which != SDL_PEN_MOUSEID && !mouse_active) {
-                mouse_active = true;
-                if (touch_ui) SDL_HideCursor();
-                fprintf(stderr, "host: mouse pointer active (device %d, event %u): the game's cursor shown, the system cursor hidden\n",
-                        (int)which, e.type);
-            }
+            if (which != SDL_TOUCH_MOUSEID && which != SDL_PEN_MOUSEID) use_mouse(true);
         }
         if (renderer && !scripted) convert_event(e);
         switch (e.type) {
@@ -2373,6 +2382,7 @@ void pump_events()
             if (e.motion.which == SDL_TOUCH_MOUSEID) break;     // touches have their own gestures (touch.cpp)
             if (!scripted && mouse_from_touch(e)) break;
             clamp_to_picture(e.motion.x, e.motion.y);
+            if (e.motion.which != SDL_PEN_MOUSEID && (scripted || e.motion.xrel != 0 || e.motion.yrel != 0)) use_mouse(true);
             if (e.motion.which == SDL_PEN_MOUSEID) {
                 hold_pen_off_edges(e.motion.x, e.motion.y);
                 if (pen_scroll_event(e.type, 0, e.motion.x, e.motion.y)) break;
@@ -4254,6 +4264,9 @@ void ra2_install_sdl_host()
     if (const char *v = getenv("RA2_NATIVE_IGNORE_FOCUS")) { ignore_system_focus = *v == '1'; ignore_focus_forced = true; }
     // Touches make their own gestures (touch.cpp), never SDL's mouse.
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    // Nor the other way round (issue 56): on Android and iOS SDL makes a finger of a mouse's left button too, so a press
+    // was a touch as well: a drag panned the map in place of the selection box.
+    SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
     // An Apple Pencil is a mouse (its hover moves the cursor, its tip is the left button), never a
     // finger as well: SDL sent each tip both ways, and the gesture's tap clicked a second time
     // after the mouse's click (user report: the pencil clicked by itself).
@@ -4317,6 +4330,7 @@ void ra2_sdl_host_release()
     // The touches' own gestures (ra2_install_sdl_host) were this game's: SDL's mouse from touches is
     // back on for whatever the window shows next (the launcher takes fingers itself either way).
     SDL_ResetHint(SDL_HINT_TOUCH_MOUSE_EVENTS);
+    SDL_ResetHint(SDL_HINT_MOUSE_TOUCH_EVENTS);
     if (renderer) SDL_DestroyRenderer(renderer);   // its textures with it
     renderer = nullptr;
     texture = nullptr;

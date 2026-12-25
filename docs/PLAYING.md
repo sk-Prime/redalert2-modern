@@ -83,10 +83,12 @@ imported game files in the app's internal storage (`RA2Native/settings`, `RA2Nat
 saved games and mods in `Android/data/io.github.ra2native.RA2/files/` (`Game`, `Mods`); the log in
 `.../files/Logs/ra2-native.log`.
 
+In play, the ribbon's bottom cell folds the touch buttons away to a handle; tapping it again brings them
+back. A mouse works too: moving it shows the game's cursor, and touching the screen hides it again.
+
 ## 4. Known issues in this preview
 
-- **Android is little tested** (section 3). On a phone the column of touch buttons in play is taller than
-  the screen: Scatter and Base are out of reach, and Stop covers part of the command bar.
+- **Android is little tested** (section 3).
 - **LAN play between separate devices has not been checked yet.**
 - **No internet play.** Westwood Online is gone, and its button is disabled. The packet router and NAT are not
   supported either.

@@ -19,8 +19,6 @@ by game state in the harness-input log (link/harness_input.cpp):
   attack-move-oneshot  One-shot orders on (off by default since 2026-12-19; PR 11 review): the same first attack-move
                (frame 250), then A-Move is off after that one order ('host: one-shot modes off'),
                so the second tap is a plain move (frame 450: moving, no pending order).
-  ribbon         The touch ribbon collapsed and reopened (item -4): A-Move (item 3) tapped while
-                 collapsed does nothing, tapped after reopening orders the attack-move (frame 250).
 
 Both failed when a touch's press reached the game before its mouse thread had read the pointer's
 new position (host.cpp kPointerSeenMs).
@@ -50,13 +48,15 @@ new position (host.cpp kPointerSeenMs).
   cross-modern    The same taps with Controls: Modern.
   cross-mouse     The same as mouse clicks with Classic: the original's clicks (the GI selected
                   moves to Tanya and stays selected): the touch rule leaves a mouse alone.
+  column          (issue 55) two-finger in a phone's window, 914x411 points: the touch controls end above the
+                  command bar; a mouse's move and a touch change the pointer (issue 56); Hide and Show.
   auto            (lane L13, Linux only) two-finger's touches without RA2_NATIVE_TOUCH_UI: the first touch turns
                   the touch controls on ("host: touch controls on"), the toolbar shows in play with the Keys
                   controls hidden, and the two-finger tap still deselects.
   auto-off        The same with RA2_NATIVE_TOUCH_UI=0: the touch controls stay off (no toolbar), the
                   touches still reach the game.
 
-  touch_input.py --case two-finger|attack-move|attack-move-oneshot|ribbon|modern|team-hold|second-classic|second-modern|cross-classic|cross-modern|cross-mouse|auto|auto-off --binary <ra2-native> --data-dir <installed RA2>
+  touch_input.py --case two-finger|attack-move|attack-move-oneshot|modern|team-hold|second-classic|second-modern|cross-classic|cross-modern|cross-mouse|column|auto|auto-off --binary <ra2-native> --data-dir <installed RA2>
                  --game-exe <game.exe> [--log <file>]
 
 Without the data folder or game.exe it exits 77 (skipped), as native-census; so does the Windows
@@ -91,12 +91,6 @@ SCRIPTS = {
                             '200 toolbar 3',
                             '205 tdown @MTNK+6,2', '205 tup @MTNK+6,2',
                             '405 tdown @MTNK-4,4', '405 tup @MTNK-4,4'],
-    'ribbon': ['100 tdown @MTNK', '100 tup @MTNK',
-               '200 toolbar -4',          # collapse the ribbon (host: ribbon collapsed)
-               '205 toolbar 3',           # A-Move while hidden: nothing
-               '210 toolbar -4',          # reopen it
-               '215 toolbar 3',           # A-Move on
-               '220 tdown @MTNK+6,2', '220 tup @MTNK+6,2'],
     # Controls: Modern (lane C16; RA2_NATIVE_ENHANCEMENTS=controls=modern): a tap selects, a
     # two-finger tap (a right click) on the ground orders the move and keeps the selection, a tap
     # on the ground deselects without an order; A-Move (Ctrl and Shift held) keeps its taps as
@@ -147,7 +141,7 @@ SCRIPTS['cross-mouse'] = ['20 click @E1', '60 click @TANY']
 # Cases that load the original's own save of a mission instead of a skirmish (C18).
 SAVES = {'cross-classic': 'ALL02S.sav', 'cross-modern': 'ALL02S.sav', 'cross-mouse': 'ALL02S.sav'}
 # The run's last frame per case (each tank order takes under 100 frames to arrive).
-FRAMES = {'two-finger': 240, 'attack-move': 660, 'attack-move-oneshot': 460, 'ribbon': 320, 'modern': 620, 'second-classic': 380, 'second-modern': 380,
+FRAMES = {'two-finger': 240, 'attack-move': 660, 'attack-move-oneshot': 460, 'modern': 620, 'second-classic': 380, 'second-modern': 380,
           'team-hold': 560, 'cross-classic': 180, 'cross-modern': 180, 'cross-mouse': 120}
 # Extra environment per case.
 ENV = {'attack-move': {'RA2_NATIVE_ENHANCEMENTS': 'oneshot=off'},   # A-Move sticky until tapped again
@@ -163,6 +157,12 @@ FRAMES['bar-snap'] = FRAMES['bar-snap-zoom'] = FRAMES['team-hold']   # lane P108
 SCRIPTS['auto'] = SCRIPTS['auto-off'] = SCRIPTS['two-finger']
 FRAMES['auto'] = FRAMES['auto-off'] = FRAMES['two-finger']
 ENV['auto-off'] = {'RA2_NATIVE_TOUCH_UI': '0'}
+# Issue 55: a phone's window (914x411 points): the column of touch controls ends above the command bar.
+# Then a mouse is moved and a finger put down (issue 56), and the column is hidden and shown (item -4, the ribbon toggle).
+SCRIPTS['column'] = SCRIPTS['two-finger'] + ['205 move 500 200', '210 tdown 500 200', '210 tup 500 200', '220 toolbar -4',
+                                             '225 toolbar 0', '230 toolbar -4']
+FRAMES['column'], ENV['column'] = FRAMES['two-finger'], {'RA2_NATIVE_WINDOW_SIZE': '914x411', 'RA2_NATIVE_SCRIPT_ONLY': '1'}
+COLUMN = re.compile(r'^host: touch column: (\d+) buttons (\d+) points tall, (\d+) in a column, to (\d+); the command bar from (\d+)$', re.M)
 AUTO_ON = 'host: touch controls on: a touch from the input script'
 ENV['bar-snap-zoom'] = {'RA2_NATIVE_ENHANCEMENTS': 'mapzoom=1.5,uisize=1.25'}
 TANK = re.compile(r' MTNK\*:m(\d+)@([-\d]+),([-\d]+)(?::p(-?\d+))?')
@@ -379,9 +379,20 @@ def main():
                 problems.append('touches on Team 1 itself were moved: %s' % snaps)
             if last[0] != 1 or len(t) < 2 or [x[0] for x in t[:2]] != [False, True]:
                 problems.append('Team 1 tapped selects %d objects, tanks %s: not the second tank alone' % (last[0], t[:2]))
-        elif a.case in ('two-finger', 'auto', 'auto-off'):
+        elif a.case in ('two-finger', 'auto', 'auto-off', 'column'):
             if last[0] != 0:
                 problems.append('after the two-finger tap %d objects are still selected' % last[0])
+            if a.case == 'column':
+                placed = [tuple(int(x) for x in m) for m in COLUMN.findall(out)]
+                print('column: %s' % placed)
+                if not placed or placed[-1][3] > placed[-1][4] or not 16 <= placed[-1][1] <= 26 or placed[-1][4] > 411:
+                    problems.append('the touch controls do not end above the command bar: %s' % placed)
+                order = [l for l in out.splitlines() if l.startswith(('host: a mouse is the pointer', 'host: a touch: the game', 'host: touch column h',
+                                                                      'host: touch column s', 'host: toolbar item 0 tapped while hidden'))][-5:]     # the menus' clicks are a mouse's before
+                print('column: %s' % order)
+                if [l.split()[1:4] for l in order] != [['a', 'mouse', 'is'], ['a', 'touch:', 'the'], ['touch', 'column', 'hidden'],
+                                                      ['toolbar', 'item', '0'], ['touch', 'column', 'shown']]:
+                    problems.append('not the mouse, the touch, Hide, a tap on a hidden control and Show: %s' % order)
             shown = 'host: touch controls: play (toolbar shown, keys button hidden' in out
             if a.case == 'auto':
                 if AUTO_ON not in out or not shown:
@@ -390,18 +401,6 @@ def main():
                     problems.append('the Keys button was shown (no on-screen keyboard on a Linux desktop)')
             elif a.case == 'auto-off' and (AUTO_ON in out or shown):
                 problems.append('RA2_NATIVE_TOUCH_UI=0 and the touch controls came on')
-        elif a.case == 'ribbon':
-            for needle in ('host: ribbon collapsed', 'host: ribbon expanded',
-                           'host: toolbar item 3 tapped while hidden: nothing'):
-                if needle not in out:
-                    problems.append('no "%s" in the log' % needle)
-            if out.count('host: attack-move on') != 1:
-                problems.append('A-Move came on %d times, not once (while collapsed it must do nothing)'
-                                % out.count('host: attack-move on'))
-            t = tank(st.get(250))
-            print('frame 250 (attack-move after reopening): %s' % (t,))
-            if t is None or t[0] != 2 or t[2] != '29':
-                problems.append('frame 250: not the attack-move after reopening (tank %s)' % (t,))
         else:
             problems += attack_move_problems(st, a.case)
             if a.case == 'attack-move-oneshot' and 'host: one-shot modes off after their tap' not in out:
