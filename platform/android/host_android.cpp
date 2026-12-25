@@ -299,10 +299,13 @@ bool pick_import_folder(void *, void (*done)(void *, const char *), void *user)
 }
 
 // The window less the edges a phone hides (lane A3, the user's Mi 9 report: the rounded corners cut the touch controls
-// and Skip, the camera cut-out covered part of the picture): RA2Activity.screenInsets, the cut-out's safe insets and
-// the corners' radii at the sides, in the window's pixels (SDL's window coordinates on Android). The game's resolution
-// (main.cpp) and the picture (host.cpp update_layout) fit what is left; the bars are black. native_window is the
-// SDL_Window. RA2_NATIVE_SCREEN_EDGES=full: the whole window, as before.
+// and Skip, the camera cut-out covered part of the picture; lane A4, the user's Redmi Note 14 report on Android 17:
+// the gesture navigation bar covered more than half the bottom command bar): RA2Activity.screenInsets, the cut-out's
+// safe insets, the system bars' insets while they are showing (RA2Activity hides them, so usually zero; a bar that
+// is up shrinks the picture above it instead of covering it) and the corners' radii at the sides, in the window's
+// pixels (SDL's window coordinates on Android). The game's resolution (main.cpp) and the picture
+// (host.cpp update_layout) fit what is left; the bars are black. native_window is the SDL_Window.
+// RA2_NATIVE_SCREEN_EDGES=full: the whole window, as before lane A3.
 bool usable_rect(void *native_window, Rect *out)
 {
     SDL_Window *window = (SDL_Window *)native_window;
@@ -328,7 +331,7 @@ bool usable_rect(void *native_window, Rect *out)
     int now[6] = {in[0], in[1], in[2], in[3], ww, wh};
     if (memcmp(now, logged, sizeof now)) {
         memcpy(logged, now, sizeof now);
-        fprintf(stderr, "host: screen edges kept clear %d/%d/%d/%d pixels (left/top/right/bottom) of %dx%d: the cut-out and rounded corners\n",
+        fprintf(stderr, "host: screen edges kept clear %d/%d/%d/%d pixels (left/top/right/bottom) of %dx%d: the cut-out, any showing system bars and the rounded corners\n",
                 in[0], in[1], in[2], in[3], ww, wh);
     }
     *out = Rect{(double)in[0], (double)in[1], (double)(ww - in[0] - in[2]), (double)(wh - in[1] - in[3])};

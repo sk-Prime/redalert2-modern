@@ -44,6 +44,18 @@ each game, save, restart the app and load the save.
 - Platform services are in `platform/android/host_android.cpp`: the app's folders, the picker hand-off, crash
   addresses and the device report.
 
+## System bars
+
+`RA2Activity` hides the status and navigation bars (lane A4): `WindowInsetsController` from API 30
+(immersive, transient bars by swipe, re-applied when the window regains focus; the legacy immersive-sticky
+flags on API 28–29), because Android 15 and later enforce edge-to-edge for this app's target SDK and ignore
+SDLActivity's deprecated flag-only hiding — the gesture bar drew over the game's bottom command bar. While a
+bar is showing (a transient swipe reveal, or one an OEM will not hide), `screenInsets` also reports its
+visible insets, so the picture shrinks above it instead of under it; hidden, the bars take nothing and the
+game resolution and layout use the whole window. `RA2_NATIVE_SCREEN_EDGES=full` keeps the pre-lane-A3
+behaviour (the whole window, cut-out and bars alike) for comparison. The log line `host: screen edges kept
+clear …` (left/top/right/bottom, in window pixels) shows which edges were kept clear on the device.
+
 ## Files on the device
 
 | What | Where |
