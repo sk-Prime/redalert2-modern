@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Builds the Android binary release into dist/:
 #
-#   RA2-android-arm64.apk     both games (arm64-v8a, Android 9+), signed with the release key; licenses/ in its assets
-#   SHA256SUMS-android.txt    the SHA-256 of the APK
+#   RA2-android-arm64.apk         both games (arm64-v8a, Android 9+), signed with the release key; licenses/ in its assets
+#   RA2-alone-android-arm64.apk   with --ra2: Red Alert 2 alone, likewise
+#   SHA256SUMS-android.txt        the SHA-256 of the APK (SHA256SUMS-ra2-android.txt with --ra2)
 #
-#   packaging/make_release_android.sh [--no-build] [--allow-dirty] [--game-exe <game.exe>] [--yr-exe <gamemd.exe>]
+#   packaging/make_release_android.sh [--ra2] [--no-build] [--allow-dirty] [--game-exe <game.exe>] [--yr-exe <gamemd.exe>]
 #
 # Runs on a macOS or Linux host. Needs what build.sh android needs (docs/ANDROID.md) and the release key,
 # which is never in the repository:
@@ -21,9 +22,10 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
-build=1 allow_dirty=0 game_exe="" yr_exe=""
+build=1 allow_dirty=0 ra2_only=0 game_exe="" yr_exe=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --ra2) ra2_only=1; shift ;;
     --no-build) build=0; shift ;;
     --allow-dirty) allow_dirty=1; shift ;;
     --game-exe) game_exe=$2; shift 2 ;;
@@ -61,15 +63,28 @@ if [[ -z "$ndk" ]]; then ndk=$(ls -d "$sdk"/ndk/* 2>/dev/null | sort -V | tail -
 readelf=$(ls "$ndk"/toolchains/llvm/prebuilt/*/bin/llvm-readelf 2>/dev/null | head -1 || true)
 [[ -x "$readelf" ]] || die "no Android NDK (set ANDROID_NDK_HOME)"
 
-b="${RA2_RELEASE_BUILD:-build/release}/android-one"
-if [[ $build == 1 ]]; then RA2_BUILD_DIR="$b" ./build.sh android; fi
-apk="$b/RA2YR.apk"
+if [[ $ra2_only == 1 ]]; then
+  b="${RA2_RELEASE_BUILD:-build/release}/android"
+  build_args=(android --ra2)
+  apk="$b/RA2.apk"
+  out_apk="RA2-alone-android-arm64.apk"
+  sums_file="SHA256SUMS-ra2-android.txt"
+  expect_libs="libc++_shared.so libmain.so "
+else
+  b="${RA2_RELEASE_BUILD:-build/release}/android-one"
+  build_args=(android)
+  apk="$b/RA2YR.apk"
+  out_apk="RA2-android-arm64.apk"
+  sums_file="SHA256SUMS-android.txt"
+  expect_libs="libSDL3.so libc++_shared.so libmain.so libra2-engine.so libyr-engine.so "
+fi
+if [[ $build == 1 ]]; then RA2_BUILD_DIR="$b" ./build.sh "${build_args[@]}"; fi
 [[ -f "$apk" ]] || die "$apk is missing: build it (without --no-build)"
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/ra2-release-android.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 mkdir -p dist
-out="$stage/RA2-android-arm64.apk"
+out="$stage/$out_apk"
 
 # ---- the release signature, in place of the local build's debug key ---------------------------------------------
 "$tools/zipalign" -P 16 -f 4 "$apk" "$stage/aligned.apk"
@@ -91,7 +106,7 @@ if grep -q '^application-debuggable' <<<"$badging"; then die "the app is debugga
 mkdir "$stage/x"
 unzip -q "$out" -d "$stage/x"
 libs="$stage/x/lib/arm64-v8a"
-[[ "$(ls "$libs" | LC_ALL=C sort | tr '\n' ' ')" == "libSDL3.so libc++_shared.so libmain.so libra2-engine.so libyr-engine.so " ]] ||
+[[ "$(ls "$libs" | LC_ALL=C sort | tr '\n' ' ')" == "$expect_libs" ]] ||
   die "unexpected libraries: $(ls "$libs")"
 for f in "$libs"/*.so; do
   "$readelf" -lW "$f" | awk '$1 == "LOAD" { n++; if ($NF != "0x4000" && $NF != "0x10000") bad = 1 } END { exit !(n && !bad) }' ||
@@ -129,6 +144,6 @@ for exe in "$game_exe" "$yr_exe"; do
   say "scan: none of $(basename "$exe")'s sampled code/resource pieces in the libraries"
 done
 
-/bin/cp -f "$out" dist/RA2-android-arm64.apk
-(cd dist && { if command -v sha256sum >/dev/null 2>&1; then sha256sum RA2-android-arm64.apk; else shasum -a 256 RA2-android-arm64.apk; fi; } > SHA256SUMS-android.txt)
-say "Wrote dist/RA2-android-arm64.apk ($(du -h dist/RA2-android-arm64.apk | cut -f1 | tr -d ' ')), RA2 $version"
+/bin/cp -f "$out" "dist/$out_apk"
+(cd dist && { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$out_apk"; else shasum -a 256 "$out_apk"; fi; } > "$sums_file")
+say "Wrote dist/$out_apk ($(du -h "dist/$out_apk" | cut -f1 | tr -d ' ')), RA2 $version"
