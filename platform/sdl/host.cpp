@@ -362,6 +362,14 @@ extern const unsigned int ra2_ribbon_icon_fire_size, ra2_ribbon_icon_move_size, 
 }
 SDL_Texture *ribbon_icon_textures[kToggleCount] = {};
 bool ribbon_icons_tried = false;
+// The crate drop button's icon (lane A6): artworks/ribbon-icons/crate.png, embedded with the ribbon's
+// icons (ribbon_icons.c) and decoded like them; a failed decode leaves the button a drawn box.
+extern "C" {
+extern const unsigned char ra2_crate_icon[];
+extern const unsigned int ra2_crate_icon_size;
+}
+SDL_Texture *crate_icon_texture = nullptr;
+bool crate_icon_tried = false;
 // Which touch controls are shown (lane C10): the toolbar in play (a game frame ran, no dialog
 // up, no movie), the Keys button in the menus (a dialog up, in play too: Options, save
 // descriptions), the Skip button during a cutscene, nothing otherwise (start-up, loading).
@@ -371,6 +379,7 @@ constexpr Uint64 kModeReleaseMs = 250;
 Uint64 mode_release_ms = 0;   // when the one-shot modes go off (release_modes; 0: not due)
 bool oneshot_orders = false;  // Enhancements > One-shot orders (off by default) (ra2_host_set_touch_oneshot)
 int cheat_money = 0;          // Enhancements > Money cheat amount per press (0: off) (ra2_host_set_cheat_money)
+int crate_drop = 0;           // Enhancements > Crate drop button: 0 off, 1 safe crates, 2 trap crates (ra2_host_set_crate_drop, lane A6)
 bool text_input_on = false;
 // The on-screen keyboard put away with the Keys button (lane C13, user: no way to dismiss it):
 // while set, an edit control's focus does not bring it back. Cleared when the focus leaves the
@@ -381,7 +390,7 @@ uintptr_t top_dialog = 0;      // the topmost dialog last seen (a change is a sc
 SDL_TouchID const script_touch = 0x5C5D;   // scripted fingers: coordinates in game pixels
 SDL_FingerID toggle_finger = 0;            // the finger that pressed a toggle (its gesture is the toggle's)
 bool ribbon_mouse_down = false;            // a mouse press that began on the ribbon (its release is the ribbon's too)
-bool cheat_mouse_down = false;             // a mouse press that began on the money cheat's $ button
+bool cheat_mouse_down = false;             // a mouse press that began on the money cheat's $ or crate button
 Uint32 const kScriptedToolbar = SDL_EVENT_USER + 0x5C;   // input script "toolbar ITEM" (never pushed to SDL)
 Uint32 const kScriptedZoom = SDL_EVENT_USER + 0x5D;      // input script "zoom FACTOR X Y" (lane C16)
 Uint32 const kScriptedMapCheck = SDL_EVENT_USER + 0x5E;  // input script "mapcheck" (lane C16)
@@ -1073,6 +1082,26 @@ void load_ribbon_icons()
         }
     }
 }
+// The crate drop button's icon (above), decoded once at its first drawing, as the ribbon's are.
+void load_crate_icon()
+{
+    if (crate_icon_tried || !renderer) return;
+    crate_icon_tried = true;
+    int w = 0, h = 0;
+    unsigned char *pixels = stbi_load_from_memory(ra2_crate_icon, (int)ra2_crate_icon_size, &w, &h, nullptr, 4);
+    if (!pixels) {
+        fprintf(stderr, "host: crate icon: %s\n", stbi_failure_reason());
+        return;
+    }
+    SDL_Surface *surface = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32, pixels, w * 4);
+    crate_icon_texture = surface ? SDL_CreateTextureFromSurface(renderer, surface) : nullptr;
+    if (surface) SDL_DestroySurface(surface);
+    stbi_image_free(pixels);
+    if (crate_icon_texture) {
+        SDL_SetTextureScaleMode(crate_icon_texture, SDL_SCALEMODE_NEAREST);
+        SDL_SetTextureBlendMode(crate_icon_texture, SDL_BLENDMODE_BLEND);
+    }
+}
 hostos::Rect toggle_rect(int i)
 {
     const double k = units_per_point();
@@ -1659,27 +1688,53 @@ bool touch_snap(float *x, float *y)
     *y = (float)(b[1] + b[3] / 2);
     return true;
 }
+// The native command bar's rightmost button's right edge, top and height, in game pixels
+// (ra2_native_command_bar_buttons). False when the bar shows no buttons (closed thumb, a menu).
+bool command_bar_right(int *right, int *top, int *h)
+{
+    int r[4 * 16];
+    int n = ra2_native_command_bar_buttons(r, 16);
+    if (n <= 0) return false;
+    *right = 0;
+    *top = r[1];
+    *h = r[3];
+    for (int i = 0; i < n; ++i) {
+        *right = SDL_max(*right, r[4 * i] + r[4 * i + 2]);
+        *top = SDL_min(*top, r[4 * i + 1]);
+        *h = SDL_max(*h, r[4 * i + 3]);
+    }
+    if (*h <= 0) *h = 32;
+    return true;
+}
+// A bar-end button's rect at game-pixel x (a square h-by-h cell at the bar's top), in window points.
+// Zero-size when the layout gives it no size.
+hostos::Rect bar_button_rect(int x, int top, int h)
+{
+    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    game_to_window((float)x, (float)top, &x0, &y0);
+    game_to_window((float)(x + h), (float)(top + h), &x1, &y1);
+    if (x1 <= x0 || y1 <= y0) return hostos::Rect{0, 0, 0, 0};
+    return hostos::Rect{x0, y0, x1 - x0, y1 - y0};
+}
 // The money cheat's $ button (Enhancements > Money cheat): just right of the native command bar's
-// rightmost button, in window points (cheat_rect's game pixels through the layout). Zero-size when
-// the cheat is off, not in play, or the bar shows no buttons (closed thumb, a menu).
+// rightmost button, in window points. Zero-size when the cheat is off, not in play, or the bar
+// shows no buttons (closed thumb, a menu).
 hostos::Rect cheat_rect()
 {
     if (cheat_money <= 0 || controls != Controls::play) return hostos::Rect{0, 0, 0, 0};
-    int r[4 * 16];
-    int n = ra2_native_command_bar_buttons(r, 16);
-    if (n <= 0) return hostos::Rect{0, 0, 0, 0};
-    int right = 0, top = r[1], h = r[3];
-    for (int i = 0; i < n; ++i) {
-        right = SDL_max(right, r[4 * i] + r[4 * i + 2]);
-        top = SDL_min(top, r[4 * i + 1]);
-        h = SDL_max(h, r[4 * i + 3]);
-    }
-    if (h <= 0) h = 32;
-    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-    game_to_window((float)(right + 4), (float)top, &x0, &y0);
-    game_to_window((float)(right + 4 + h), (float)(top + h), &x1, &y1);
-    if (x1 <= x0 || y1 <= y0) return hostos::Rect{0, 0, 0, 0};
-    return hostos::Rect{x0, y0, x1 - x0, y1 - y0};
+    int right = 0, top = 0, h = 0;
+    if (!command_bar_right(&right, &top, &h)) return hostos::Rect{0, 0, 0, 0};
+    return bar_button_rect(right + 4, top, h);
+}
+// The crate drop button (Enhancements > Crate drop button, lane A6): one cell right of the $ button
+// when the money cheat shows it, otherwise in the $ button's place. Zero-size like cheat_rect's.
+hostos::Rect crate_rect()
+{
+    if (crate_drop <= 0 || controls != Controls::play) return hostos::Rect{0, 0, 0, 0};
+    int right = 0, top = 0, h = 0;
+    if (!command_bar_right(&right, &top, &h)) return hostos::Rect{0, 0, 0, 0};
+    int x = right + 4 + (cheat_money > 0 ? h + 4 : 0);
+    return bar_button_rect(x, top, h);
 }
 const touch::Output touch_out = {touch_move, touch_button, touch_pan_logged, touch_wheel_logged, touch_zoom,
                                  touch_team_button, touch_snap};
@@ -2100,6 +2155,17 @@ void press_cheat_money()
     }
     queue_command(("CheatMoney" + std::to_string(cheat_money)).c_str());
 }
+// The crate drop button pressed (lane A6): queue the drop for the game's thread
+// (ra2_native_command's CrateDrop<mode>: 1 safe, 2 trap), never in a network game (it would desync).
+void press_crate_drop()
+{
+    if (crate_drop <= 0) return;
+    if (ra2_native_network_game()) {
+        fprintf(stderr, "host: crate drop refused in a network game\n");
+        return;
+    }
+    queue_command(("CrateDrop" + std::to_string(crate_drop)).c_str());
+}
 void finger_event(SDL_TouchFingerEvent const &f, Uint32 type)
 {
     if (type == SDL_EVENT_FINGER_DOWN && touch_ui) use_mouse(false);
@@ -2153,6 +2219,13 @@ void finger_event(SDL_TouchFingerEvent const &f, Uint32 type)
             hostos::Rect cr = cheat_rect();
             if (cr.w > 0 && wx >= cr.x && wx < cr.x + cr.w && wy >= cr.y && wy < cr.y + cr.h) {
                 press_cheat_money();
+                toggle_finger = f.fingerID;
+                return;
+            }
+            // The crate drop button likewise (crate_rect; play only, lane A6).
+            hostos::Rect kr = crate_rect();
+            if (kr.w > 0 && wx >= kr.x && wx < kr.x + kr.w && wy >= kr.y && wy < kr.y + kr.h) {
+                press_crate_drop();
                 toggle_finger = f.fingerID;
                 return;
             }
@@ -2450,6 +2523,15 @@ void pump_events()
                 if (on_cheat) {
                     if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
                         if (e.button.button == SDL_BUTTON_LEFT) press_cheat_money();
+                        cheat_mouse_down = true;
+                    }
+                    break;
+                }
+                // The crate drop button likewise (crate_rect; lane A6).
+                hostos::Rect kr = crate_rect();
+                if (kr.w > 0 && raw_x >= kr.x && raw_x < kr.x + kr.w && raw_y >= kr.y && raw_y < kr.y + kr.h) {
+                    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                        if (e.button.button == SDL_BUTTON_LEFT) press_crate_drop();
                         cheat_mouse_down = true;
                     }
                     break;
@@ -2752,12 +2834,34 @@ void draw_overlay(float density)
                 fill_box(hostos::Rect{ribbon_handle.x + ribbon_handle.w - 12 * upp, ribbon_handle.y + 4 * upp, 8 * upp, 8 * upp},
                          230, 200, 60, 255);
         }
-        // The money cheat's $ button at the native bar's right end (cheat_rect; Enhancements > Money cheat).
+        // The money cheat's $ button at the native bar's right end, and the crate drop button next to it
+        // (cheat_rect and crate_rect; Enhancements > Money cheat and > Crate drop button, lane A6). Drawn
+        // smaller than the native buttons and borderless, so they read as bar buttons, not overlays (the
+        // user's request): the drawn cell is inset an eighth of the cell size on every side (~75% size),
+        // while the tap rects stay full-size.
+        auto bar_cell = [](hostos::Rect r) {
+            double pad = SDL_min(r.w, r.h) * 0.125;
+            return hostos::Rect{r.x + pad, r.y + pad, r.w - 2 * pad, r.h - 2 * pad};
+        };
         hostos::Rect cr = cheat_rect();
         if (cr.w > 0) {
-            fill_box(cr, 0, 0, 0, 170);
-            border_box(cr);
-            draw_text(cr, "$");
+            hostos::Rect cell = bar_cell(cr);
+            fill_box(cell, 0, 0, 0, 170);
+            draw_text(cell, "$");
+        }
+        hostos::Rect kr = crate_rect();
+        if (kr.w > 0) {
+            load_crate_icon();
+            hostos::Rect cell = bar_cell(kr);
+            fill_box(cell, 0, 0, 0, 170);
+            if (crate_icon_texture) {
+                float icon = (float)(SDL_min(cell.w, cell.h) - 4 * upp) * density;
+                SDL_FRect dst = {(float)(cell.x + 2 * upp) * density, (float)(cell.y + 2 * upp) * density, icon, icon};
+                SDL_SetRenderScale(renderer, 1, 1);
+                SDL_RenderTexture(renderer, crate_icon_texture, nullptr, &dst);
+            } else {
+                draw_text(cell, "CRATE");
+            }
         }
     } else {
         int first = 0, count = shown_buttons(&first);
@@ -4332,6 +4436,12 @@ void ra2_host_set_touch_oneshot(bool on)
 void ra2_host_set_cheat_money(int amount)
 {
     cheat_money = amount > 0 ? amount : 0;
+    redraw();
+}
+// Enhancements > Crate drop button (enhancements.cpp apply, lane A6): 0 off, 1 safe crates, 2 trap crates.
+void ra2_host_set_crate_drop(int mode)
+{
+    crate_drop = mode == 1 || mode == 2 ? mode : 0;
     redraw();
 }
 

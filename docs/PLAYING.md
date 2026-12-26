@@ -85,7 +85,9 @@ saved games and mods in `Android/data/io.github.ra2native.RA2/files/` (`Game`, `
 
 In play, the ribbon's bottom cell folds the touch buttons away to a handle; tapping it again brings them
 back. The grid button (next to Scatter) arranges the selected units into a rectangular tile about where
-they stand — 9 selected make a 3×3 tile. A mouse works too: moving it shows the game's cursor, and touching
+they stand — 9 selected make a 3×3 tile. With Options › Enhancements › Crate drop button on (Safe or
+Trap), a crate button joins the Money cheat's $ button in the bottom bar: each press drops a crate by the
+selected units, or by your base when nothing movable is selected. A mouse works too: moving it shows the game's cursor, and touching
 the screen hides it again.
 
 ## 4. Known issues in this preview

@@ -37,6 +37,8 @@
 #include "techno.h"	// the tile (ArrangeObject below): Player_Assign_Mission, Can_Player_Move
 #include "map.h"	// Map's cells and Nearby_Location
 #include "mission.hh"	// MISSION_MOVE
+#include "crate.hh"	// the crate drop below: the CrateType list (the TibSun headers)
+#include "ccrand.h"	// Random_Pick, for the safe roll
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -379,6 +381,122 @@ static int YR_Arrange_Selected(void)
 	return 1;
 }
 
+namespace Powerups {
+	extern int Weights[CRATE_COUNT];	// const.cpp: the crate shares YR's Goodie_Check rolls over
+}
+
+// The crate drop button (platform/sdl/host.cpp press_crate_drop, lane A6), as the RA2 hook's
+// (ra2/glue/mainloop_native.inc): drop a crate by the selected units, or by the base when nothing
+// movable is selected, following the CenterBase command's own search for the base (its Construction
+// Yard first, else any building, else an undeployed MCV). Mode 1 (Safe) rolls the crate shares with
+// the damaging types taken out (Explosion, Napalm, Gas and Darkness, which shrouds the picker's own
+// map); mode 2 (Trap) is the map's own random roll (type 20). PlacePowerupCrate snaps the cell to
+// passable ground and refuses an occupied overlay, so the ring of cells around the anchor is tried
+// in turn. Like CheatMoney this is a state change, not a replicated order: the host refuses it in
+// network games.
+static int YR_Drop_Crate(int mode)
+{
+	Cell anchor;
+	bool have_anchor = false;
+	{	// The selected movable units' centre cell (the tile's collector, at least one).
+		long sum_x = 0, sum_y = 0;
+		int count = 0;
+		for (int i = 0; i < CurrentObject.Count(); ++i) {
+			ObjectClass *object = CurrentObject[i];
+			if (object == NULL || !object->Is_Techno()) continue;
+			TechnoClass *techno = (TechnoClass *)object;
+			if (!techno->Can_Player_Move() || techno->Fetch_RTTI() == RTTI_BUILDING || techno->Fetch_RTTI() == RTTI_AIRCRAFT) continue;
+			Cell at = techno->Center_Coord().As_Cell();
+			sum_x += at.X;
+			sum_y += at.Y;
+			++count;
+		}
+		if (count > 0) {
+			anchor = Cell((int)(sum_x / count), (int)(sum_y / count));
+			have_anchor = true;
+		}
+	}
+	if (!have_anchor) {	// A selected building's cell.
+		for (int i = 0; i < CurrentObject.Count(); ++i) {
+			ObjectClass *object = CurrentObject[i];
+			if (object != NULL && object->Is_Techno() && object->Fetch_RTTI() == RTTI_BUILDING) {
+				anchor = object->Center_Coord().As_Cell();
+				have_anchor = true;
+				break;
+			}
+		}
+	}
+	if (!have_anchor && PlayerPtr) {	// CenterBase's search, for the anchor cell.
+		Coord conyard_coord = COORD_NONE;
+		Coord any_building_coord = COORD_NONE;
+		if (PlayerPtr->CurBuildings) {
+			for (int index = 0; index < Buildings.Count(); ++index) {
+				BuildingClass *building = Buildings[index];
+				if (building != NULL && !building->IsInLimbo && building->House->Is_Player_Control()) {
+					if (building->Class->IsConstructionYard) {
+						conyard_coord = building->Center_Coord();
+						if (building->IsLeader) break;
+					} else if (any_building_coord == COORD_NONE) {
+						any_building_coord = building->Center_Coord();
+					}
+				}
+			}
+		}
+		if (conyard_coord == COORD_NONE && any_building_coord == COORD_NONE && PlayerPtr->CurUnits) {
+			for (int index = 0; index < Units.Count(); ++index) {
+				UnitClass *unit = Units[index];
+				if (unit != NULL && !unit->IsInLimbo && unit->House->Is_Player_Control() && unit->Class == PlayerPtr->Get_First_Ownable(Rule->BaseUnit)) {
+					conyard_coord = unit->Center_Coord();
+					break;
+				}
+			}
+		}
+		Coord base = conyard_coord != COORD_NONE ? conyard_coord : any_building_coord;
+		if (base != COORD_NONE) {
+			anchor = base.As_Cell();
+			have_anchor = true;
+		}
+	}
+	if (!have_anchor) {
+		fprintf(stderr, "crate: nothing selected and no base to drop by\n");
+		return 1;
+	}
+	int type = 20;	// Trap: the engine's own random roll on pickup.
+	if (mode == 1) {	// Safe: the shares roll with the damaging types taken out (cell.cpp's form).
+		static const int trap_types[] = {CRATE_EXPLOSION, CRATE_NAPALM, CRATE_DARKNESS, CRATE_GAS};
+		int total = 0;
+		for (int i = CRATE_FIRST; i < CRATE_COUNT; ++i) {
+			bool trap = false;
+			for (size_t t = 0; t < sizeof(trap_types) / sizeof(trap_types[0]); ++t) trap |= i == trap_types[t];
+			if (!trap) total += Powerups::Weights[i];
+		}
+		int pick = Random_Pick(1, total);
+		int acc = 0;
+		for (int i = CRATE_FIRST; i < CRATE_COUNT; ++i) {
+			bool trap = false;
+			for (size_t t = 0; t < sizeof(trap_types) / sizeof(trap_types[0]); ++t) trap |= i == trap_types[t];
+			if (trap) continue;
+			acc += Powerups::Weights[i];
+			if (pick <= acc) {
+				type = i;
+				break;
+			}
+		}
+	}
+	static const int offsets[][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1},
+	                                 {2, 0}, {0, 2}, {-2, 0}, {0, -2}, {2, 1}, {1, 2}, {-1, 2}, {-2, 1},
+	                                 {-2, -1}, {-1, -2}, {1, -2}, {2, -1}, {2, 2}, {2, -2}, {-2, 2}, {-2, -2}};
+	for (size_t o = 0; o < sizeof(offsets) / sizeof(offsets[0]); ++o) {
+		Cell want(anchor.X + offsets[o][0], anchor.Y + offsets[o][1]);
+		if (Map.PlacePowerupCrate(want, type)) {
+			fprintf(stderr, "crate: dropped type %d by %d,%d (cell %d,%d)\n", type, anchor.X, anchor.Y, want.X, want.Y);
+			return 1;
+		}
+	}
+	fprintf(stderr, "crate: no free cell by %d,%d\n", anchor.X, anchor.Y);
+	return 1;
+}
+
 // ra2_native_command: the touch toolbar's commands, as the RA2 hook (ra2/glue/mainloop_native.inc):
 // a keyboard command by its unique name (AllCommands, Execute with key 0). On the game's thread; nothing while input is locked (IgnoreInput).
 extern "C" int ra2_native_command(const char * name)
@@ -387,6 +505,8 @@ extern "C" int ra2_native_command(const char * name)
 	if (IgnoreInput) return 1;
 	// The tile (above): the GRID ribbon button's ArrangeObject.
 	if (!strcmp(name, "ArrangeObject")) return YR_Arrange_Selected();
+	// The crate drop (above): the crate button's CrateDrop<mode> (1 safe, 2 trap).
+	if (!strncmp(name, "CrateDrop", 9)) return YR_Drop_Crate(atoi(name + 9));
 	// The money cheat (platform/sdl/host.cpp press_cheat_money, Enhancements > Money cheat):
 	// CheatMoney<amount> adds to the local player's funds (the game's Refund_Money).
 	if (!strncmp(name, "CheatMoney", 10)) {

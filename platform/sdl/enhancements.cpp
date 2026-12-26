@@ -37,6 +37,7 @@ bool ra2_host_touch_controls();
 void ra2_host_set_touch_hold(int ms);
 void ra2_host_set_touch_oneshot(bool on);
 void ra2_host_set_cheat_money(int amount);
+void ra2_host_set_crate_drop(int mode);
 
 // The host's fullscreen shortcut (host.cpp): Alt+Return on Windows, the Command key's on the Mac.
 // Linux (lane L7) names Alt+Return too: host.cpp takes it everywhere, and the desktop keeps the
@@ -138,6 +139,12 @@ const std::vector<Row> &rows()
         // Off by default and in the Original preset; never in a network game (it would desync).
         {"cheatmoney", "Money cheat", "A $ button in the bottom bar in play: each press adds this much money.",
          {"off", "1000", "10000", "100000"}, {"Off", "$1,000", "$10,000", "$100,000"}, true},
+        // Crate drop (lane A6): a crate button next to the $ button in play; each press drops a crate by
+        // the selected units (the game's Place_Crate on the game thread, host.cpp press_crate_drop).
+        // Safe crates never blow up on the picker; Trap crates are the map's own random roll, traps and
+        // all. Off by default and in the Original preset; never in a network game (it would desync).
+        {"cratedrop", "Crate drop button", "A crate button in the bottom bar in play: each press drops a crate by your selected units (or your base).",
+         {"off", "safe", "trap"}, {"Off", "Safe", "Trap"}, true},
     };
     return r;
 }
@@ -150,7 +157,7 @@ const std::map<std::string, std::string> &preset_values(bool enhanced)
                                                                          {"zoomgestures", "off"},
                                                                          {"tapclear", "off"}, {"holdtime", "400"}, {"oneshot", "off"},
                                                                          {"bugfixes", "off"}, {"moviescale", "off"},
-                                                                         {"focuspause", "on"}, {"cheatmoney", "off"}};
+                                                                         {"focuspause", "on"}, {"cheatmoney", "off"}, {"cratedrop", "off"}};
     static const std::map<std::string, std::string> better = {{"vsync", "on"}, {"scaling", "smooth"}, {"menufill", "backdrop"},
                                                                        {"queuefive", "on"}, {"hdvehicles", "2"}, {"bugfixes", "on"},
                                                                        {"moviescale", "on"}};
@@ -234,6 +241,7 @@ void apply()
     ra2_host_set_touch_hold(atoi(current["holdtime"].c_str()));
     ra2_host_set_touch_oneshot(current["oneshot"] == "on");
     ra2_host_set_cheat_money(atoi(current["cheatmoney"].c_str()));
+    ra2_host_set_crate_drop(current["cratedrop"] == "safe" ? 1 : current["cratedrop"] == "trap" ? 2 : 0);
 }
 
 void load()
