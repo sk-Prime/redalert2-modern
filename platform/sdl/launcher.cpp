@@ -12,7 +12,7 @@
 //
 // Tests (yr/tests/launcher.py): RA2_NATIVE_LAUNCHER_INPUT="<action>;<action>;..." runs actions a few frames apart
 // through the same event path ('|' starts the next showing's actions): click:<button> (a click at the button's
-// centre: ra2, yr, change, recheck, import, always, settings, quit), tap:<button> (a finger's tap there, the touch
+// centre: ra2, yr, change, recheck, import, always, settings, quit, log, back, logprev, loglatest), tap:<button> (a finger's tap there, the touch
 // screen's path), key:<return|escape|tab>, folder:<path> (answers
 // the next folder dialog; empty cancels), wait, quit. RA2_NATIVE_LAUNCHER_DUMP=<prefix> writes the screen (its real
 // pixels) to <prefix>-<n>.bmp before each action and when the launcher ends. RA2_NATIVE_LAUNCHER_BACKDROP=0 leaves
@@ -235,6 +235,13 @@ private:
     bool backdrop_tried_ = false;
     bool keyboard_ = false;     // the last input was a key: the focus ring shows
     SDL_FingerID finger_ = 0;   // the finger whose tap is under way
+    // The log viewer (View Log; lane A8): the current session's log (hostos::log_dir()/ra2-native.log),
+    // or the previous session's kept beside it (app_mode.hpp's rotation -- where a crash ends up).
+    bool log_open_ = false, log_prev_ = false, log_prev_exists_ = false;
+    std::vector<std::string> log_lines_;   // wrapped display lines of the shown log
+    int log_scroll_ = 0;                   // first visible line (INT_MAX: clamped to the end in draw)
+    float log_text_w_ = 0, log_line_h_ = 0, log_drag_y_ = 0, log_drag_acc_ = 0;
+    bool log_dragging_ = false;
     static constexpr SDL_TouchID kScriptTouch = 0x7E57;     // the test script's taps
 
     // A touch screen's finger (not a trackpad's, which also moves the mouse), or the test script's.
@@ -457,6 +464,96 @@ private:
         if (status_[g].available) focus_ = g == RA2_ENGINE_YR ? "yr" : "ra2";
     }
 
+    // ---- the log viewer (lane A8) ----------------------------------------------------------
+    std::string log_path(bool previous)
+    {
+#if LAUNCHER_IMPORTS
+        return hostos::log_dir() + (previous ? "/ra2-native.previous.log" : "/ra2-native.log");
+#else
+        std::string dir = settings_path_;
+        size_t slash = dir.find_last_of("/\\");
+        if (slash != std::string::npos) dir.resize(slash);
+        return dir + (previous ? "/ra2-native.previous.log" : "/ra2-native.log");
+#endif
+    }
+
+    bool log_exists(bool previous)
+    {
+        FILE *f = fopen(log_path(previous).c_str(), "rb");
+        if (!f) return false;
+        fclose(f);
+        return true;
+    }
+
+    // The shown log's tail (the last 512 KiB), wrapped to the text width draw() last computed;
+    // a crash's log is the previous session's (open_log rotated it), hence the toggle.
+    void load_log(bool previous)
+    {
+        log_prev_ = previous;
+        log_lines_.clear();
+        log_scroll_ = 0x7fffffff;   // the end (clamped in draw)
+        std::string path = log_path(previous);
+        FILE *f = fopen(path.c_str(), "rb");
+        if (!f) {
+            log_lines_.push_back("(no log file yet: " + path + ")");
+            fprintf(stderr, "launcher: log: %s not readable\n", path.c_str());
+            return;
+        }
+        fseek(f, 0, SEEK_END);
+        long size = ftell(f);
+        long start = size > 512 * 1024 ? size - 512 * 1024 : 0;
+        fseek(f, start, SEEK_SET);
+        std::string data;
+        if (start > 0) {   // drop the partial first line
+            int c;
+            while ((c = fgetc(f)) != EOF && c != '\n') {}
+        }
+        char buf[8192];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) data.append(buf, n);
+        fclose(f);
+        float size_px = 0.72f * em_, width = log_text_w_ > 0 ? log_text_w_ : 40 * em_;
+        if (size_px <= 0) size_px = 10;
+        size_t at = 0;
+        while (at <= data.size()) {
+            size_t nl = data.find('\n', at);
+            std::string line = data.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+            for (char &c : line)
+                if ((unsigned char)c < 32) c = ' ';
+            std::vector<std::string> wrapped = text_ && text_->ok() ? wrap(Font::mono, size_px, line, width)
+                                                                     : std::vector<std::string>{line};
+            if (wrapped.empty()) wrapped.push_back(std::string());
+            for (std::string &w : wrapped) log_lines_.push_back(w);
+            if (nl == std::string::npos) break;
+            at = nl + 1;
+        }
+        if (log_lines_.size() > 800) log_lines_.erase(log_lines_.begin(), log_lines_.end() - 800);
+        fprintf(stderr, "launcher: log: showing %s (%d lines)\n", path.c_str(), (int)log_lines_.size());
+    }
+
+    void open_log_view()
+    {
+        log_prev_exists_ = log_exists(true);
+        load_log(false);
+        log_open_ = true;
+        focus_ = "back";
+    }
+
+    // Scrolling the log (clamped to the lines in draw): by lines (keys, wheel, footer buttons)
+    // and by dragged pixels (finger or mouse on the text, content following the finger).
+    void scroll_log(int lines)
+    {
+        long s = (long)log_scroll_ + lines;   // clamped to the lines in draw (and kept off the sentinel's overflow)
+        log_scroll_ = s < 0 ? 0 : s > 0x3fffffff ? 0x3fffffff : (int)s;
+    }
+    void scroll_log_px(float dy)
+    {
+        if (log_line_h_ <= 0) return;
+        log_drag_acc_ += -dy;
+        while (log_drag_acc_ >= log_line_h_) { ++log_scroll_; log_drag_acc_ -= log_line_h_; }
+        while (log_drag_acc_ <= -log_line_h_) { --log_scroll_; log_drag_acc_ += log_line_h_; }
+    }
+
     void open_settings_folder()
     {
         std::string dir = settings_path_;
@@ -512,6 +609,14 @@ private:
             check();
         } else if (id == "always") {
             always_ = !always_;
+        } else if (id == "log") {
+            open_log_view();
+        } else if (id == "back" && log_open_) {
+            log_open_ = false;
+        } else if (id == "logprev" && log_open_) {
+            load_log(!log_prev_);
+        } else if (id == "loglatest" && log_open_) {
+            log_scroll_ = 0x7fffffff;   // the end (clamped in draw)
         } else if (id == "settings") {
             open_settings_folder();
         } else if (id == "quit") {
@@ -551,6 +656,15 @@ private:
         // Touches are taken as fingers (lane P106 round 3): after a game has run, SDL makes no mouse
         // events from touches (the game's host turns them off for its own gestures), so the mouse events
         // SDL does make from touches are left alone and every touch screen tap comes here, once.
+        case SDL_EVENT_FINGER_MOTION: {
+            if (!log_open_ || !log_dragging_ || !direct_touch(e.tfinger.touchID) || e.tfinger.fingerID != finger_) break;
+            int w = 0, h = 0;
+            SDL_GetCurrentRenderOutputSize(renderer_, &w, &h);
+            float y = e.tfinger.y * h;
+            scroll_log_px(y - log_drag_y_);
+            log_drag_y_ = y;
+            break;
+        }
         case SDL_EVENT_FINGER_DOWN:
         case SDL_EVENT_FINGER_UP:
         case SDL_EVENT_FINGER_CANCELED: {
@@ -564,10 +678,16 @@ private:
                 finger_ = e.tfinger.fingerID;
                 pressed_ = b ? b->id : "";
                 keyboard_ = false;
+                if (log_open_ && !b) {   // a drag on the log text scrolls it (lane A8)
+                    log_dragging_ = true;
+                    log_drag_y_ = y;
+                    log_drag_acc_ = 0;
+                }
                 break;
             }
             if (e.tfinger.fingerID != finger_) break;
             finger_ = 0;
+            log_dragging_ = false;
             std::string id = e.type == SDL_EVENT_FINGER_UP && b && b->id == pressed_ ? b->id : "";
             pressed_.clear();
             fprintf(stderr, "launcher: tap at %.0f,%.0f: %s\n", x, y, id.empty() ? "no button" : id.c_str());
@@ -583,15 +703,28 @@ private:
             SDL_ConvertEventToRenderCoordinates(renderer_, &e);
             const Button *b = at(e.motion.x, e.motion.y);
             hover_ = b && b->enabled ? b->id : "";
+            if (log_open_ && log_dragging_ && (e.motion.state & SDL_BUTTON_LMASK)) {
+                scroll_log_px(e.motion.y - log_drag_y_);
+                log_drag_y_ = e.motion.y;
+            }
             break;
         }
+        case SDL_EVENT_MOUSE_WHEEL:
+            if (log_open_) scroll_log(-(int)roundf(e.wheel.y) * 3);
+            break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
             if (e.button.button != SDL_BUTTON_LEFT || e.button.which == SDL_TOUCH_MOUSEID) break;
             SDL_ConvertEventToRenderCoordinates(renderer_, &e);
             if (const Button *b = at(e.button.x, e.button.y)) pressed_ = b->id;
+            else if (log_open_) {
+                log_dragging_ = true;
+                log_drag_y_ = e.button.y;
+                log_drag_acc_ = 0;
+            }
             break;
         case SDL_EVENT_MOUSE_BUTTON_UP: {
             if (e.button.button != SDL_BUTTON_LEFT || e.button.which == SDL_TOUCH_MOUSEID) break;
+            log_dragging_ = false;
             SDL_ConvertEventToRenderCoordinates(renderer_, &e);
             const Button *b = at(e.button.x, e.button.y);
             std::string id = b && b->id == pressed_ ? b->id : "";
@@ -603,6 +736,20 @@ private:
             break;
         }
         case SDL_EVENT_KEY_DOWN:
+            if (log_open_) {   // the log's keys scroll it (Return/Space still press the focused footer button)
+                bool log_key = true;
+                switch (e.key.key) {
+                case SDLK_UP: scroll_log(-1); break;
+                case SDLK_DOWN: scroll_log(1); break;
+                case SDLK_PAGEUP: scroll_log(-20); break;
+                case SDLK_PAGEDOWN: scroll_log(20); break;
+                case SDLK_HOME: log_scroll_ = 0; break;
+                case SDLK_END: log_scroll_ = 0x7fffffff; break;
+                case SDLK_ESCAPE: case SDLK_AC_BACK: log_open_ = false; break;
+                default: log_key = false; break;
+                }
+                if (log_key) { keyboard_ = true; break; }
+            }
             if (e.key.key == SDLK_TAB || e.key.key == SDLK_LEFT || e.key.key == SDLK_RIGHT || e.key.key == SDLK_UP ||
                 e.key.key == SDLK_DOWN)
                 keyboard_ = true;
@@ -888,6 +1035,60 @@ private:
         stroke({{cx, cy - h * 0.45f}, {cx, cy + h * 0.45f}}, false, 1.2f * density_, ring);
     }
 
+    // The log viewer (lane A8): the shown log's tail in a box, scrolled by drag, wheel or keys;
+    // Back, the current/previous toggle and Latest in the foot. The current session's log is the
+    // default; the previous session's (where a crash ends up, by open_log's rotation) toggles here.
+    void draw_log(float W, float H, float ax, float ay, float aw, float ah)
+    {
+        float em = em_;
+        float mx = ax + 1.2f * em;
+        float pad_b = 1.0f * em;
+        float sbh = small_button_height();
+        float fy = ay + ah - pad_b - sbh;
+        fill({0, 0, W, H}, kInk);
+        paint_backdrop(W, H, false);
+        fill({ax, ay, aw, ah}, rgb(0x0b0d10, 0.82f));
+        float size = 0.72f * em, line_h = size * 1.35f;
+        log_line_h_ = line_h;
+        float want_w = aw - 2 * mx - 1.2f * em;
+        if (fabsf(log_text_w_ - want_w) > 0.5f) {   // first showing (or a resize): rewrap at this width
+            log_text_w_ = want_w;
+            load_log(log_prev_);
+        }
+        text(Font::display_bold, 1.05f * em, mx, ay + 1.0f * em, "LOG", kFg, 0.12f);
+        std::string sub = std::string(log_prev_ ? "ra2-native.previous.log (previous session)" : "ra2-native.log") + "  \xC2\xB7  " + log_path(log_prev_);
+        text(Font::mono, size, mx, ay + 1.0f * em + 1.05f * em * 1.25f + 0.35f * em, fit(Font::mono, size, sub, aw - 2 * mx), kDim);
+        float box_y = ay + 1.0f * em + 1.05f * em * 1.25f + 0.35f * em + line_h + 0.6f * em;
+        float box_h = fy - 0.6f * em - box_y;
+        if (box_h < line_h) box_h = line_h;
+        float box_w = aw - 2 * mx;
+        fill({mx, box_y, box_w, box_h}, rgb(0x0c0e11, 0.95f));
+        stroke({{mx, box_y}, {mx + box_w, box_y}, {mx + box_w, box_y + box_h}, {mx, box_y + box_h}}, true,
+               0.06f * em, kEdge);
+        int visible = (int)(box_h / line_h) - 1;
+        if (visible < 1) visible = 1;
+        int max_scroll = (int)log_lines_.size() > visible ? (int)log_lines_.size() - visible : 0;
+        if (log_scroll_ > max_scroll) log_scroll_ = max_scroll;
+        if (log_scroll_ < 0) log_scroll_ = 0;
+        for (int i = 0; i < visible; ++i) {
+            int at = log_scroll_ + i;
+            if (at >= (int)log_lines_.size()) break;
+            text(Font::mono, size, mx + 0.6f * em, box_y + 0.6f * em + i * line_h, log_lines_[at], kFg);
+        }
+        if ((int)log_lines_.size() > visible) {   // the scroll thumb at the box's right edge
+            float track_h = box_h - 1.2f * em;
+            float thumb_h = track_h * visible / (float)log_lines_.size();
+            float thumb_y = box_y + 0.6f * em + (max_scroll > 0 ? track_h - thumb_h : 0) *
+                            (max_scroll > 0 ? (float)log_scroll_ / max_scroll : 0);
+            fill({mx + box_w - 0.45f * em, box_y + 0.6f * em, 0.25f * em, track_h}, rgb(0x2a3038, 0.9f));
+            fill({mx + box_w - 0.45f * em, thumb_y, 0.25f * em, thumb_h}, kEdge);
+        }
+        float bx = mx;
+        bx += small_button("back", bx, fy, "Back", true) + 0.5f * em;
+        bx += small_button("logprev", bx, fy, log_prev_ ? "Current Log" : "Previous Log", log_prev_ || log_prev_exists_) + 0.5f * em;
+        small_button("loglatest", bx, fy, "Latest", true);
+    }
+
     void draw()
     {
         int full_w = 0, full_h = 0;
@@ -928,6 +1129,10 @@ private:
         em_ = em_pt * density_;
         float em = em_;
         buttons_.clear();
+        if (log_open_) {   // the log viewer replaces the panel (lane A8)
+            draw_log(W, H, ax, ay, aw, ah);
+            return;
+        }
         bool first_run = LAUNCHER_IMPORTS ? !gamefiles::is_dir(game_files_dir()) : data_dir_.empty();
 
         SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
@@ -1038,11 +1243,20 @@ private:
             y += rh + gap;
         }
 
-#if !LAUNCHER_IMPORTS
-        // The foot, at the bottom: Settings Folder and Quit.
+#if LAUNCHER_IMPORTS
+        // The foot, at the bottom (lane A8): View Log (the app's own log -- Android keeps other apps
+        // and a computer out of it, so the launcher is where it can be read).
+        {
+            float fy = H - pad_b - sbh - (H - (ay + ah));
+            if (fy < y) fy = y;
+            small_button("log", x, fy, "View Log", !picking_);
+        }
+#else
+        // The foot, at the bottom: Settings Folder, View Log and Quit.
         float fy = H - pad_b - sbh - (H - (ay + ah));
         if (fy < y) fy = y;
-        small_button("settings", x, fy, "Settings Folder", true);
+        float sw = small_button("settings", x, fy, "Settings Folder", true);
+        small_button("log", x + sw + 0.5f * em, fy, "View Log", true);
         float qw = small_button("quit", 0, 0, "Quit", true, false, true);
         small_button("quit", x + cw - qw, fy, "Quit", true);
 #endif
