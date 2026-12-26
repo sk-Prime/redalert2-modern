@@ -2747,11 +2747,15 @@ void draw_overlay(float density)
                          230, 200, 60, 255);
         }
         // The money cheat's $ button at the native bar's right end (cheat_rect; Enhancements > Money cheat).
+        // Drawn borderless and smaller than the native buttons, so it reads as one of them (the user's
+        // request, lane A9): the drawn cell is inset an eighth of the cell size on every side (~75% size),
+        // while the tap rect (cheat_rect) stays full-size.
         hostos::Rect cr = cheat_rect();
         if (cr.w > 0) {
-            fill_box(cr, 0, 0, 0, 170);
-            border_box(cr);
-            draw_text(cr, "$");
+            double pad = SDL_min(cr.w, cr.h) * 0.125;
+            hostos::Rect cell{cr.x + pad, cr.y + pad, cr.w - 2 * pad, cr.h - 2 * pad};
+            fill_box(cell, 0, 0, 0, 170);
+            draw_text(cell, "$");
         }
     } else {
         int first = 0, count = shown_buttons(&first);
