@@ -43,6 +43,7 @@
 #include "unit.h"
 #include "cell.h"		// complete CellClass (Map[cell] -> AbstractClass conversions)
 #include "_rules.h"		// Rule (the CenterBase search's BaseUnit list)
+#include "rules.h"		// the complete RulesClass (Rule->BaseUnit)
 
 #include <stdio.h>
 #include <stdlib.h>
