@@ -316,7 +316,7 @@ bool system_toolbar = false;   // the iOS glass toolbar holds the toggles (hosto
 struct Toggle { const char *label; int vk; bool on; };
 Toggle toggles[] = {{"FIRE", 0x11, false}, {"MOVE", 0x12, false}, {"ADD", 0x10, false}, {"A-MOVE", 0, false},
                     {"GUARD", 0, false}, {"KEYS", 0, false}, {"ESC", 0, false},
-                    {"STOP", 0, false}, {"SCATTER", 0, false}, {"BASE", 0, false}, {"PC", 0, false}};
+                    {"STOP", 0, false}, {"SCATTER", 0, false}, {"GRID", 0, false}, {"BASE", 0, false}, {"PC", 0, false}};
 // After Esc, so the input script's item numbers stay as they were: Stop, Scatter and Base
 // (CenterBase), run as the game's own commands by name (ra2_native_command), whatever key they are
 // bound to. Selecting, deselecting and deploying stay with the command bar (PR 11 review), and a
@@ -327,8 +327,12 @@ Toggle toggles[] = {{"FIRE", 0x11, false}, {"MOVE", 0x12, false}, {"ADD", 0x10, 
 // pointer behaves exactly like a PC mouse (the game's cursor shown, drags select instead of
 // panning; the system cursor stays hidden, as the game draws its own). Off each session; the
 // session's real-mouse detection (mouse_active) likewise leaves the game's cursor shown.
-constexpr int kToggleCount = 11, kFireToggle = 0, kMoveToggle = 1, kAddToggle = 2, kAttackMove = 3, kGuardItem = 4,
-              kKeysToggle = 5, kEscItem = 6, kStopItem = 7, kScatterItem = 8, kBaseItem = 9, kPcToggle = 10;
+// Grid (next to Scatter, lane A5, the user's request on the Redmi Note 14): Scatter's seat neighbour,
+// given its own item (Base and PC move up one; no input script in the tree taps 9 or 10, checked).
+// It runs ArrangeObject (ra2_native_command in each engine's glue): the selected movable units are
+// ordered into a rectangular tile about their centre (9 make a 3x3), as ordinary MOVE orders.
+constexpr int kToggleCount = 12, kFireToggle = 0, kMoveToggle = 1, kAddToggle = 2, kAttackMove = 3, kGuardItem = 4,
+              kKeysToggle = 5, kEscItem = 6, kStopItem = 7, kScatterItem = 8, kArrangeItem = 9, kBaseItem = 10, kPcToggle = 11;
 bool mouse_active = false;   // a real (non-touch, non-pen, non-scripted) mouse has been used (below)
 // The floating buttons, as the input script's "toolbar ITEM" and RA2_NATIVE_TOOLBAR_TAPS name
 // them: -2 Skip (lane I), -3 Keys (lane C10).
@@ -351,10 +355,10 @@ hostos::Rect ribbon_buttons[kToggleCount] = {};
 extern "C" {
 extern const unsigned char ra2_ribbon_icon_fire[], ra2_ribbon_icon_move[], ra2_ribbon_icon_add[],
     ra2_ribbon_icon_amove[], ra2_ribbon_icon_guard[], ra2_ribbon_icon_keys[], ra2_ribbon_icon_esc[],
-    ra2_ribbon_icon_stop[], ra2_ribbon_icon_scatter[], ra2_ribbon_icon_base[], ra2_ribbon_icon_pc[];
+    ra2_ribbon_icon_stop[], ra2_ribbon_icon_scatter[], ra2_ribbon_icon_grid[], ra2_ribbon_icon_base[], ra2_ribbon_icon_pc[];
 extern const unsigned int ra2_ribbon_icon_fire_size, ra2_ribbon_icon_move_size, ra2_ribbon_icon_add_size,
     ra2_ribbon_icon_amove_size, ra2_ribbon_icon_guard_size, ra2_ribbon_icon_keys_size, ra2_ribbon_icon_esc_size,
-    ra2_ribbon_icon_stop_size, ra2_ribbon_icon_scatter_size, ra2_ribbon_icon_base_size, ra2_ribbon_icon_pc_size;
+    ra2_ribbon_icon_stop_size, ra2_ribbon_icon_scatter_size, ra2_ribbon_icon_grid_size, ra2_ribbon_icon_base_size, ra2_ribbon_icon_pc_size;
 }
 SDL_Texture *ribbon_icon_textures[kToggleCount] = {};
 bool ribbon_icons_tried = false;
@@ -784,7 +788,7 @@ void update_layout()
             {"plus.square.on.square", "Add"}, {"target", "A-Move"},
             {"shield", "Guard"},
             {"keyboard", "Keys"}, {"escape", "Esc"},
-            {"stop.circle", "Stop"}, {"arrow.up.left.and.arrow.down.right", "Scatter"}, {"house", "Base"},
+            {"stop.circle", "Stop"}, {"arrow.up.left.and.arrow.down.right", "Scatter"}, {"square.grid.3x3", "Grid"}, {"house", "Base"},
             {"cursorarrow", "PC"}};
         system_toolbar = hostos::toolbar_create(native, items, kToggleCount, toolbar_tapped);
         if (system_toolbar) hostos::skip_button_create(native, press_escape);
@@ -1047,11 +1051,11 @@ void load_ribbon_icons()
     static const unsigned char *const icons[kToggleCount] = {
         ra2_ribbon_icon_fire, ra2_ribbon_icon_move, ra2_ribbon_icon_add, ra2_ribbon_icon_amove,
         ra2_ribbon_icon_guard, ra2_ribbon_icon_keys, ra2_ribbon_icon_esc, ra2_ribbon_icon_stop,
-        ra2_ribbon_icon_scatter, ra2_ribbon_icon_base, ra2_ribbon_icon_pc};
+        ra2_ribbon_icon_scatter, ra2_ribbon_icon_grid, ra2_ribbon_icon_base, ra2_ribbon_icon_pc};
     static const unsigned int sizes[kToggleCount] = {
         ra2_ribbon_icon_fire_size, ra2_ribbon_icon_move_size, ra2_ribbon_icon_add_size, ra2_ribbon_icon_amove_size,
         ra2_ribbon_icon_guard_size, ra2_ribbon_icon_keys_size, ra2_ribbon_icon_esc_size, ra2_ribbon_icon_stop_size,
-        ra2_ribbon_icon_scatter_size, ra2_ribbon_icon_base_size, ra2_ribbon_icon_pc_size};
+        ra2_ribbon_icon_scatter_size, ra2_ribbon_icon_grid_size, ra2_ribbon_icon_base_size, ra2_ribbon_icon_pc_size};
     for (int i = 0; i < kToggleCount; ++i) {
         int w = 0, h = 0;
         unsigned char *pixels = stbi_load_from_memory(icons[i], (int)sizes[i], &w, &h, nullptr, 4);
@@ -1896,6 +1900,8 @@ void press_toggle(int i)
         queue_command("StopObject");
     } else if (i == kScatterItem) {
         queue_command("ScatterObject");
+    } else if (i == kArrangeItem) {
+        queue_command("ArrangeObject");   // the tile (lane A5): the game's glue orders each selected unit to its tile cell
     } else if (i == kBaseItem) {
         queue_command("CenterBase");
     } else if (i == kPcToggle) {

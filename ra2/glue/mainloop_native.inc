@@ -307,6 +307,87 @@ bool RB_Main_Loop_Seam(void)
 	return over;
 }
 
+#include "techno.h"
+#include "map.h"
+#include "mission.hh"
+#include "geometry.h"
+#include "globals.h"
+
+// The GRID ribbon button (platform/sdl/host.cpp press_toggle, lane A5; the user's request, Redmi Note 14):
+// arrange the selected mobile technos in a rectangular tile about their centre -- 9 selected make a 3x3
+// tile -- instead of scattering them. A native addition, not an original command (like CheatMoney below):
+// each unit is given an ordinary MOVE order to its tile cell (Player_Assign_Mission, as a click move
+// gives one: a MEGAMISSION event through Queue_Mission), so the orders replicate in network games.
+// Buildings and aircraft are left out (they do not tile on the ground). The units keep their relative
+// order (sorted by cell, dealt into the tile row by row), so they move to nearby cells and do not cross
+// the tile; a short last row is centred in the tile.
+static int RB_Arrange_Selected(void)
+{
+	if (CurrentObject.Count() == 0) return 1;
+	TechnoClass **units = new TechnoClass *[CurrentObject.Count()];
+	Cell *cells = new Cell[CurrentObject.Count()];
+	int count = 0;
+	long sum_x = 0, sum_y = 0;
+	for (int i = 0; i < CurrentObject.Count(); ++i) {
+		ObjectClass *object = CurrentObject[i];
+		if (object == NULL || !object->Is_Techno()) continue;
+		TechnoClass *techno = (TechnoClass *)object;
+		if (!techno->Can_Player_Move() || techno->Fetch_RTTI() == RTTI_BUILDING || techno->Fetch_RTTI() == RTTI_AIRCRAFT) continue;
+		Cell at = techno->Center_Coord().As_Cell();
+		units[count] = techno;
+		cells[count] = at;
+		sum_x += at.X;
+		sum_y += at.Y;
+		++count;
+	}
+	if (count < 2) {
+		fprintf(stderr, "arrange: %d movable selected, nothing to arrange\n", count);
+		delete[] units;
+		delete[] cells;
+		return 1;
+	}
+	// The tile about the selection's centre: columns the square root rounded up (9 -> 3x3, 10 -> 4x3).
+	int cols = 1;
+	while (cols * cols < count) ++cols;
+	int rows = (count + cols - 1) / cols;
+	Cell anchor((int)(sum_x / count), (int)(sum_y / count));
+	// Row-major by cell (north-west first); insertion sort: a selection is at most a few hundred.
+	for (int i = 1; i < count; ++i) {
+		TechnoClass *unit = units[i];
+		Cell at = cells[i];
+		int j = i - 1;
+		while (j >= 0 && (cells[j].Y > at.Y || (cells[j].Y == at.Y && cells[j].X > at.X))) {
+			units[j + 1] = units[j];
+			cells[j + 1] = cells[j];
+			--j;
+		}
+		units[j + 1] = unit;
+		cells[j + 1] = at;
+	}
+	bool was_voice_allowed = AllowVoice;	// one order to the tile, not a voice per unit
+	AllowVoice = false;
+	int ordered = 0;
+	for (int i = 0; i < count; ++i) {
+		int row = i / cols;
+		int in_row = (row == rows - 1) ? count - row * cols : cols;
+		Cell slot(anchor.X - cols / 2 + (cols - in_row) / 2 + i % cols, anchor.Y - rows / 2 + row);
+		if (!Map.Is_Valid(slot)) {
+			// Off the map (the tile hangs over an edge): the nearest passable cell to the centre instead.
+			TechnoClass *techno = units[i];
+			Cell near = Map.Nearby_Location(anchor, techno->Techno_Type_Class()->Speed, -1, MZONE_NORMAL,
+			                                techno->IsOnBridge, Point2D(1, 1), false, false, false, true, Cell(0, 0), false);
+			if (near == CELL_NONE) continue;
+			slot = near;
+		}
+		if (units[i]->Player_Assign_Mission(MISSION_MOVE, NULL, &Map[slot], &Map[cells[i]])) ++ordered;
+	}
+	AllowVoice = was_voice_allowed;
+	fprintf(stderr, "arrange: %d of %d selected in a %dx%d tile at %d,%d\n", ordered, count, cols, rows, anchor.X, anchor.Y);
+	delete[] units;
+	delete[] cells;
+	return 1;
+}
+
 // The touch toolbar's commands (platform/sdl/host.cpp queue_command): a keyboard command run by its
 // unique name (AllCommands, as Keyboard_Process runs a hotkey's: Execute, here with key 0). Called from
 // the host's frame on the game's thread; a locked mission (IgnoreInput) takes it and does nothing.
@@ -314,6 +395,8 @@ extern "C" int ra2_native_command(const char * name)
 {
 	if (!name) return 0;
 	if (IgnoreInput) return 1;
+	// The tile (above): the GRID ribbon button's ArrangeObject.
+	if (!strcmp(name, "ArrangeObject")) return RB_Arrange_Selected();
 	// The money cheat (platform/sdl/host.cpp press_cheat_money, Enhancements > Money cheat):
 	// CheatMoney<amount> adds to the local player's funds (the game's Refund_Money).
 	if (!strncmp(name, "CheatMoney", 10)) {

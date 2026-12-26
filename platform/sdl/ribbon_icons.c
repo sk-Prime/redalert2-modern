@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * The touch ribbon's icons (the player's artwork in artworks/ribbon-icons, 128x128 RGBA PNGs with
  * transparent backgrounds), built into the host from that folder (--embed-dir, CMakeLists.txt), in
- * the toggles' order in host.cpp (FIRE, MOVE, ADD, A-MOVE, GUARD, KEYS, ESC, STOP, SCATTER, BASE, PC).
- * C23 #embed, as launcher_fonts.c. Decoded once by host.cpp (stb_image) into SDL textures. */
+ * the toggles' order in host.cpp (FIRE, MOVE, ADD, A-MOVE, GUARD, KEYS, ESC, STOP, SCATTER, GRID, BASE, PC).
+ * C23 #embed, as launcher_fonts.c. Decoded once by host.cpp (stb_image) into SDL textures. The grid
+ * icon (lane A5) is drawn to the same palette: gold tiles with the dark outline. */
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wc23-extensions"
 #endif
@@ -34,6 +35,9 @@ const unsigned char ra2_ribbon_icon_stop[] = {
 const unsigned char ra2_ribbon_icon_scatter[] = {
 #embed "scatter.png"
 };
+const unsigned char ra2_ribbon_icon_grid[] = {
+#embed "grid.png"
+};
 const unsigned char ra2_ribbon_icon_base[] = {
 #embed "base.png"
 };
@@ -49,5 +53,6 @@ const unsigned int ra2_ribbon_icon_keys_size = sizeof ra2_ribbon_icon_keys;
 const unsigned int ra2_ribbon_icon_esc_size = sizeof ra2_ribbon_icon_esc;
 const unsigned int ra2_ribbon_icon_stop_size = sizeof ra2_ribbon_icon_stop;
 const unsigned int ra2_ribbon_icon_scatter_size = sizeof ra2_ribbon_icon_scatter;
+const unsigned int ra2_ribbon_icon_grid_size = sizeof ra2_ribbon_icon_grid;
 const unsigned int ra2_ribbon_icon_base_size = sizeof ra2_ribbon_icon_base;
 const unsigned int ra2_ribbon_icon_pc_size = sizeof ra2_ribbon_icon_pc;
