@@ -42,6 +42,7 @@
 #include "building.h"	// complete BuildingClass (the crate drop's CenterBase search)
 #include "unit.h"
 #include "cell.h"		// complete CellClass (Map[cell] -> AbstractClass conversions)
+#include "_rules.h"		// Rule (the CenterBase search's BaseUnit list)
 
 #include <stdio.h>
 #include <stdlib.h>
