@@ -317,6 +317,7 @@ bool RB_Main_Loop_Seam(void)
 #include "building.h"	// complete BuildingClass (the crate drop's CenterBase search)
 #include "unit.h"
 #include "cell.h"		// complete CellClass (Map[cell] -> AbstractClass conversions)
+#include "sun.h"		// MAP_CELL_W/H bounds for the helpers below
 
 // The GRID ribbon button (platform/sdl/host.cpp press_toggle, lane A5; the user's request, Redmi Note 14):
 // arrange the selected mobile technos in a rectangular tile about their centre -- 9 selected make a 3x3
@@ -377,7 +378,10 @@ static int RB_Arrange_Selected(void)
 		int row = i / cols;
 		int in_row = (row == rows - 1) ? count - row * cols : cols;
 		Cell slot(anchor.X - cols / 2 + (cols - in_row) / 2 + i % cols, anchor.Y - rows / 2 + row);
-		if (!Map.Is_Valid(slot)) {
+		// Is_Valid itself does no range check (map.cpp: Array[cellnum] direct), so a slot past
+		// the array edge would read out of bounds: bounds first (512x512, sun.h).
+		bool slot_valid = slot.X >= 0 && slot.X < MAP_CELL_W && slot.Y >= 0 && slot.Y < MAP_CELL_H && Map.Is_Valid(slot);
+		if (!slot_valid) {
 			// Off the map (the tile hangs over an edge): the nearest passable cell to the centre instead.
 			TechnoClass *techno = units[i];
 			Cell found = Map.Nearby_Location(anchor, techno->Techno_Type_Class()->Speed, -1, MZONE_NORMAL,
@@ -498,6 +502,7 @@ static int RB_Drop_Crate(int mode)
 	                                 {-2, -1}, {-1, -2}, {1, -2}, {2, -1}, {2, 2}, {2, -2}, {-2, 2}, {-2, -2}};
 	for (o = 0; o < sizeof(offsets) / sizeof(offsets[0]); ++o) {
 		Cell want(anchor.X + offsets[o][0], anchor.Y + offsets[o][1]);
+		if (want.X < 0 || want.X >= MAP_CELL_W || want.Y < 0 || want.Y >= MAP_CELL_H) continue;
 		if (Map.Place_Crate(want, (CrateType)type)) {
 			fprintf(stderr, "crate: dropped type %d by %d,%d (cell %d,%d)\n", type, anchor.X, anchor.Y, want.X, want.Y);
 			return 1;
