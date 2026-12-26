@@ -184,6 +184,14 @@ def main():
     check('folder', "launcher: Yuri's Revenge: available" in text, 'both games checked again')
     check('folder', 'launcher: quit' in text and 'dry run' not in text and code == 0, 'Quit starts nothing')
 
+    # The log viewer (lane A8): View Log opens the current log, Back returns to the panel, Quit ends.
+    code, text = run(a, 'log', ['--data-dir', ra2_only], os.path.join(a.work, 'settings-log'), {
+        'RA2_NATIVE_LAUNCHER': '1',
+        'RA2_NATIVE_LAUNCHER_INPUT': 'wait;click:log;wait;click:back;click:quit'})
+    check('log', 'launcher: pressed log' in text and 'launcher: log: showing' in text, 'View Log opens the log viewer')
+    check('log', 'launcher: pressed back' in text, 'Back returns from the log viewer')
+    check('log', 'launcher: quit' in text and code == 0, 'Quit after the log viewer')
+
     if a.data_dir and os.path.isdir(a.data_dir):
         shots = {}
         for name, extra in (('backdrop', {}), ('fallback', {'RA2_NATIVE_LAUNCHER_BACKDROP': '0'})):

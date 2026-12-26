@@ -81,7 +81,8 @@ launcher (`.zip` or `.rar`) and are chosen under Options › Enhancements › Mo
 Where RA2 keeps its files on the device (`docs/ANDROID.md`, "Files on the device"): settings and the
 imported game files in the app's internal storage (`RA2Native/settings`, `RA2Native/GameData`); RA2.INI,
 saved games and mods in `Android/data/io.github.ra2native.RA2/files/` (`Game`, `Mods`); the log in
-`.../files/Logs/ra2-native.log`.
+`.../files/Logs/ra2-native.log` — tap **View Log** in the launcher to read it in the app (the previous
+session's log too, under **Previous Log**).
 
 In play, the ribbon's bottom cell folds the touch buttons away to a handle; tapping it again brings them
 back. The grid button (next to Scatter) arranges the selected units into a rectangular tile about where
