@@ -312,6 +312,8 @@ bool RB_Main_Loop_Seam(void)
 #include "mission.hh"
 #include "geometry.h"
 #include "globals.h"
+#include "cell.h"		// complete CellClass (Map[cell] -> AbstractClass conversions)
+#include "sun.h"		// MAP_CELL_W/H bounds for the tile helper
 
 // The GRID ribbon button (platform/sdl/host.cpp press_toggle, lane A5; the user's request, Redmi Note 14):
 // arrange the selected mobile technos in a rectangular tile about their centre -- 9 selected make a 3x3
@@ -327,8 +329,9 @@ static int RB_Arrange_Selected(void)
 	TechnoClass **units = new TechnoClass *[CurrentObject.Count()];
 	Cell *cells = new Cell[CurrentObject.Count()];
 	int count = 0;
+	int i;
 	long sum_x = 0, sum_y = 0;
-	for (int i = 0; i < CurrentObject.Count(); ++i) {
+	for (i = 0; i < CurrentObject.Count(); ++i) {
 		ObjectClass *object = CurrentObject[i];
 		if (object == NULL || !object->Is_Techno()) continue;
 		TechnoClass *techno = (TechnoClass *)object;
@@ -352,7 +355,7 @@ static int RB_Arrange_Selected(void)
 	int rows = (count + cols - 1) / cols;
 	Cell anchor((int)(sum_x / count), (int)(sum_y / count));
 	// Row-major by cell (north-west first); insertion sort: a selection is at most a few hundred.
-	for (int i = 1; i < count; ++i) {
+	for (i = 1; i < count; ++i) {
 		TechnoClass *unit = units[i];
 		Cell at = cells[i];
 		int j = i - 1;
@@ -367,17 +370,20 @@ static int RB_Arrange_Selected(void)
 	bool was_voice_allowed = AllowVoice;	// one order to the tile, not a voice per unit
 	AllowVoice = false;
 	int ordered = 0;
-	for (int i = 0; i < count; ++i) {
+	for (i = 0; i < count; ++i) {
 		int row = i / cols;
 		int in_row = (row == rows - 1) ? count - row * cols : cols;
 		Cell slot(anchor.X - cols / 2 + (cols - in_row) / 2 + i % cols, anchor.Y - rows / 2 + row);
-		if (!Map.Is_Valid(slot)) {
+		// Is_Valid itself does no range check (map.cpp: Array[cellnum] direct), so a slot past
+		// the array edge would read out of bounds: bounds first (512x512, sun.h).
+		bool slot_valid = slot.X >= 0 && slot.X < MAP_CELL_W && slot.Y >= 0 && slot.Y < MAP_CELL_H && Map.Is_Valid(slot);
+		if (!slot_valid) {
 			// Off the map (the tile hangs over an edge): the nearest passable cell to the centre instead.
 			TechnoClass *techno = units[i];
-			Cell near = Map.Nearby_Location(anchor, techno->Techno_Type_Class()->Speed, -1, MZONE_NORMAL,
+			Cell found = Map.Nearby_Location(anchor, techno->Techno_Type_Class()->Speed, -1, MZONE_NORMAL,
 			                                techno->IsOnBridge, Point2D(1, 1), false, false, false, true, Cell(0, 0), false);
-			if (near == CELL_NONE) continue;
-			slot = near;
+			if (found == CELL_NONE) continue;
+			slot = found;
 		}
 		if (units[i]->Player_Assign_Mission(MISSION_MOVE, NULL, &Map[slot], &Map[cells[i]])) ++ordered;
 	}
