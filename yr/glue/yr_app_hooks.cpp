@@ -39,6 +39,9 @@
 #include "mission.hh"	// MISSION_MOVE
 #include "crate.hh"	// the crate drop below: the CrateType list (the TibSun headers)
 #include "ccrand.h"	// Random_Pick, for the safe roll
+#include "building.h"	// complete BuildingClass (the crate drop's CenterBase search)
+#include "unit.h"
+#include "cell.h"		// complete CellClass (Map[cell] -> AbstractClass conversions)
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -320,8 +323,9 @@ static int YR_Arrange_Selected(void)
 	TechnoClass **units = new TechnoClass *[CurrentObject.Count()];
 	Cell *cells = new Cell[CurrentObject.Count()];
 	int count = 0;
+	int i;
 	long sum_x = 0, sum_y = 0;
-	for (int i = 0; i < CurrentObject.Count(); ++i) {
+	for (i = 0; i < CurrentObject.Count(); ++i) {
 		ObjectClass *object = CurrentObject[i];
 		if (object == NULL || !object->Is_Techno()) continue;
 		TechnoClass *techno = (TechnoClass *)object;
@@ -345,7 +349,7 @@ static int YR_Arrange_Selected(void)
 	int rows = (count + cols - 1) / cols;
 	Cell anchor((int)(sum_x / count), (int)(sum_y / count));
 	// Row-major by cell (north-west first); insertion sort: a selection is at most a few hundred.
-	for (int i = 1; i < count; ++i) {
+	for (i = 1; i < count; ++i) {
 		TechnoClass *unit = units[i];
 		Cell at = cells[i];
 		int j = i - 1;
@@ -360,17 +364,17 @@ static int YR_Arrange_Selected(void)
 	bool was_voice_allowed = AllowVoice;	// one order to the tile, not a voice per unit
 	AllowVoice = false;
 	int ordered = 0;
-	for (int i = 0; i < count; ++i) {
+	for (i = 0; i < count; ++i) {
 		int row = i / cols;
 		int in_row = (row == rows - 1) ? count - row * cols : cols;
 		Cell slot(anchor.X - cols / 2 + (cols - in_row) / 2 + i % cols, anchor.Y - rows / 2 + row);
 		if (!Map.Is_Valid(slot)) {
 			// Off the map (the tile hangs over an edge): the nearest passable cell to the centre instead.
 			TechnoClass *techno = units[i];
-			Cell near = Map.Nearby_Location(anchor, techno->Techno_Type_Class()->Speed, -1, MZONE_NORMAL,
+			Cell found = Map.Nearby_Location(anchor, techno->Techno_Type_Class()->Speed, -1, MZONE_NORMAL,
 			                                techno->IsOnBridge, Point2D(1, 1), false, false, false, true, Cell(0, 0), false);
-			if (near == CELL_NONE) continue;
-			slot = near;
+			if (found == CELL_NONE) continue;
+			slot = found;
 		}
 		if (units[i]->Player_Assign_Mission(MISSION_MOVE, NULL, &Map[slot], &Map[cells[i]])) ++ordered;
 	}
@@ -396,12 +400,14 @@ namespace Powerups {
 // network games.
 static int YR_Drop_Crate(int mode)
 {
+	int i, index;
+	size_t t, o;
 	Cell anchor;
 	bool have_anchor = false;
 	{	// The selected movable units' centre cell (the tile's collector, at least one).
 		long sum_x = 0, sum_y = 0;
 		int count = 0;
-		for (int i = 0; i < CurrentObject.Count(); ++i) {
+		for (i = 0; i < CurrentObject.Count(); ++i) {
 			ObjectClass *object = CurrentObject[i];
 			if (object == NULL || !object->Is_Techno()) continue;
 			TechnoClass *techno = (TechnoClass *)object;
@@ -417,7 +423,7 @@ static int YR_Drop_Crate(int mode)
 		}
 	}
 	if (!have_anchor) {	// A selected building's cell.
-		for (int i = 0; i < CurrentObject.Count(); ++i) {
+		for (i = 0; i < CurrentObject.Count(); ++i) {
 			ObjectClass *object = CurrentObject[i];
 			if (object != NULL && object->Is_Techno() && object->Fetch_RTTI() == RTTI_BUILDING) {
 				anchor = object->Center_Coord().As_Cell();
@@ -430,7 +436,7 @@ static int YR_Drop_Crate(int mode)
 		Coord conyard_coord = COORD_NONE;
 		Coord any_building_coord = COORD_NONE;
 		if (PlayerPtr->CurBuildings) {
-			for (int index = 0; index < Buildings.Count(); ++index) {
+			for (index = 0; index < Buildings.Count(); ++index) {
 				BuildingClass *building = Buildings[index];
 				if (building != NULL && !building->IsInLimbo && building->House->Is_Player_Control()) {
 					if (building->Class->IsConstructionYard) {
@@ -443,7 +449,7 @@ static int YR_Drop_Crate(int mode)
 			}
 		}
 		if (conyard_coord == COORD_NONE && any_building_coord == COORD_NONE && PlayerPtr->CurUnits) {
-			for (int index = 0; index < Units.Count(); ++index) {
+			for (index = 0; index < Units.Count(); ++index) {
 				UnitClass *unit = Units[index];
 				if (unit != NULL && !unit->IsInLimbo && unit->House->Is_Player_Control() && unit->Class == PlayerPtr->Get_First_Ownable(Rule->BaseUnit)) {
 					conyard_coord = unit->Center_Coord();
@@ -465,16 +471,16 @@ static int YR_Drop_Crate(int mode)
 	if (mode == 1) {	// Safe: the shares roll with the damaging types taken out (cell.cpp's form).
 		static const int trap_types[] = {CRATE_EXPLOSION, CRATE_NAPALM, CRATE_DARKNESS, CRATE_GAS};
 		int total = 0;
-		for (int i = CRATE_FIRST; i < CRATE_COUNT; ++i) {
+		for (i = CRATE_FIRST; i < CRATE_COUNT; ++i) {
 			bool trap = false;
-			for (size_t t = 0; t < sizeof(trap_types) / sizeof(trap_types[0]); ++t) trap |= i == trap_types[t];
+			for (t = 0; t < sizeof(trap_types) / sizeof(trap_types[0]); ++t) trap |= i == trap_types[t];
 			if (!trap) total += Powerups::Weights[i];
 		}
 		int pick = Random_Pick(1, total);
 		int acc = 0;
-		for (int i = CRATE_FIRST; i < CRATE_COUNT; ++i) {
+		for (i = CRATE_FIRST; i < CRATE_COUNT; ++i) {
 			bool trap = false;
-			for (size_t t = 0; t < sizeof(trap_types) / sizeof(trap_types[0]); ++t) trap |= i == trap_types[t];
+			for (t = 0; t < sizeof(trap_types) / sizeof(trap_types[0]); ++t) trap |= i == trap_types[t];
 			if (trap) continue;
 			acc += Powerups::Weights[i];
 			if (pick <= acc) {
@@ -486,7 +492,7 @@ static int YR_Drop_Crate(int mode)
 	static const int offsets[][2] = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1},
 	                                 {2, 0}, {0, 2}, {-2, 0}, {0, -2}, {2, 1}, {1, 2}, {-1, 2}, {-2, 1},
 	                                 {-2, -1}, {-1, -2}, {1, -2}, {2, -1}, {2, 2}, {2, -2}, {-2, 2}, {-2, -2}};
-	for (size_t o = 0; o < sizeof(offsets) / sizeof(offsets[0]); ++o) {
+	for (o = 0; o < sizeof(offsets) / sizeof(offsets[0]); ++o) {
 		Cell want(anchor.X + offsets[o][0], anchor.Y + offsets[o][1]);
 		if (Map.PlacePowerupCrate(want, type)) {
 			fprintf(stderr, "crate: dropped type %d by %d,%d (cell %d,%d)\n", type, anchor.X, anchor.Y, want.X, want.Y);
