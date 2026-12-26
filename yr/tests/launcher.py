@@ -187,8 +187,9 @@ def main():
     # The log viewer (lane A8): View Log opens the current log, Back returns to the panel, Quit ends.
     code, text = run(a, 'log', ['--data-dir', ra2_only], os.path.join(a.work, 'settings-log'), {
         'RA2_NATIVE_LAUNCHER': '1',
-        'RA2_NATIVE_LAUNCHER_INPUT': 'wait;click:log;wait;click:back;click:quit'})
+        'RA2_NATIVE_LAUNCHER_INPUT': 'wait;click:log;wait;click:copylog;wait;click:back;click:quit'})
     check('log', 'launcher: pressed log' in text and 'launcher: log: showing' in text, 'View Log opens the log viewer')
+    check('log', 'launcher: pressed copylog' in text and 'launcher: log cop' in text, 'Copy Log puts the shown log on the clipboard (or says it could not)')
     check('log', 'launcher: pressed back' in text, 'Back returns from the log viewer')
     check('log', 'launcher: quit' in text and code == 0, 'Quit after the log viewer')
 

@@ -12,7 +12,7 @@
 //
 // Tests (yr/tests/launcher.py): RA2_NATIVE_LAUNCHER_INPUT="<action>;<action>;..." runs actions a few frames apart
 // through the same event path ('|' starts the next showing's actions): click:<button> (a click at the button's
-// centre: ra2, yr, change, recheck, import, always, settings, quit, log, back, logprev, loglatest), tap:<button> (a finger's tap there, the touch
+// centre: ra2, yr, change, recheck, import, always, settings, quit, log, back, logprev, loglatest, copylog), tap:<button> (a finger's tap there, the touch
 // screen's path), key:<return|escape|tab>, folder:<path> (answers
 // the next folder dialog; empty cancels), wait, quit. RA2_NATIVE_LAUNCHER_DUMP=<prefix> writes the screen (its real
 // pixels) to <prefix>-<n>.bmp before each action and when the launcher ends. RA2_NATIVE_LAUNCHER_BACKDROP=0 leaves
@@ -239,6 +239,9 @@ private:
     // or the previous session's kept beside it (app_mode.hpp's rotation -- where a crash ends up).
     bool log_open_ = false, log_prev_ = false, log_prev_exists_ = false;
     std::vector<std::string> log_lines_;   // wrapped display lines of the shown log
+    std::string log_raw_;                  // the shown log's raw tail text (Copy Log's clipboard text)
+    std::string log_status_;               // Copy Log's result, shown in the subtitle's place
+    bool log_status_good_ = false;
     int log_scroll_ = 0;                   // first visible line (INT_MAX: clamped to the end in draw)
     float log_text_w_ = 0, log_line_h_ = 0, log_drag_y_ = 0, log_drag_acc_ = 0;
     bool log_dragging_ = false;
@@ -491,6 +494,8 @@ private:
     {
         log_prev_ = previous;
         log_lines_.clear();
+        log_raw_.clear();
+        log_status_.clear();
         log_scroll_ = 0x7fffffff;   // the end (clamped in draw)
         std::string path = log_path(previous);
         FILE *f = fopen(path.c_str(), "rb");
@@ -512,6 +517,7 @@ private:
         size_t n;
         while ((n = fread(buf, 1, sizeof buf, f)) > 0) data.append(buf, n);
         fclose(f);
+        log_raw_ = data;   // Copy Log puts this tail on the clipboard, exactly as read
         float size_px = 0.72f * em_, width = log_text_w_ > 0 ? log_text_w_ : 40 * em_;
         if (size_px <= 0) size_px = 10;
         size_t at = 0;
@@ -617,6 +623,14 @@ private:
             load_log(!log_prev_);
         } else if (id == "loglatest" && log_open_) {
             log_scroll_ = 0x7fffffff;   // the end (clamped in draw)
+        } else if (id == "copylog" && log_open_) {
+            // Copy Log (lane A9): the shown log's tail to the clipboard, to paste into a message
+            // (the crash-diagnosis path: the previous session's log is the one that ends in the fault).
+            bool ok = !log_raw_.empty() && SDL_SetClipboardText(log_raw_.c_str());
+            log_status_good_ = ok;
+            log_status_ = ok ? "Copied " + std::to_string(log_raw_.size()) + " bytes to clipboard"
+                             : std::string("Copy failed: ") + SDL_GetError();
+            fprintf(stderr, "launcher: log %s (%d bytes)\n", ok ? "copied" : "copy failed", (int)log_raw_.size());
         } else if (id == "settings") {
             open_settings_folder();
         } else if (id == "quit") {
@@ -1056,8 +1070,13 @@ private:
             load_log(log_prev_);
         }
         text(Font::display_bold, 1.05f * em, mx, ay + 1.0f * em, "LOG", kFg, 0.12f);
-        std::string sub = std::string(log_prev_ ? "ra2-native.previous.log (previous session)" : "ra2-native.log") + "  \xC2\xB7  " + log_path(log_prev_);
-        text(Font::mono, size, mx, ay + 1.0f * em + 1.05f * em * 1.25f + 0.35f * em, fit(Font::mono, size, sub, aw - 2 * mx), kDim);
+        if (!log_status_.empty()) {   // Copy Log's result, in the subtitle's place (lane A9)
+            text(Font::ui, size, mx, ay + 1.0f * em + 1.05f * em * 1.25f + 0.35f * em, log_status_,
+                 log_status_good_ ? kOk : kBad);
+        } else {
+            std::string sub = std::string(log_prev_ ? "ra2-native.previous.log (previous session)" : "ra2-native.log") + "  \xC2\xB7  " + log_path(log_prev_);
+            text(Font::mono, size, mx, ay + 1.0f * em + 1.05f * em * 1.25f + 0.35f * em, fit(Font::mono, size, sub, aw - 2 * mx), kDim);
+        }
         float box_y = ay + 1.0f * em + 1.05f * em * 1.25f + 0.35f * em + line_h + 0.6f * em;
         float box_h = fy - 0.6f * em - box_y;
         if (box_h < line_h) box_h = line_h;
@@ -1086,7 +1105,8 @@ private:
         float bx = mx;
         bx += small_button("back", bx, fy, "Back", true) + 0.5f * em;
         bx += small_button("logprev", bx, fy, log_prev_ ? "Current Log" : "Previous Log", log_prev_ || log_prev_exists_) + 0.5f * em;
-        small_button("loglatest", bx, fy, "Latest", true);
+        bx += small_button("loglatest", bx, fy, "Latest", true) + 0.5f * em;
+        small_button("copylog", bx, fy, "Copy Log", true);
     }
 
     void draw()
