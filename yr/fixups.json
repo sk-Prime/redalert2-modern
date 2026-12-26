@@ -2045,6 +2045,42 @@
    "old": "inline bool Restore_Surface(DSurface const * surface)\n{\n\tif (!WindowedMode && !GameInFocus) {\n\t\treturn(false);\n\t}\n",
    "new": "inline bool Restore_Surface(DSurface const * surface)\n{\n\t/* NATIVE (lane P110): the focus gate is dropped. The original stopped every blit while a\n\t   fullscreen game was not in focus, which was safe there because losing focus also stopped\n\t   the simulation. This port can keep playing while the window is not in focus\n\t   (Enhancements > Pause when unfocused), and the host draws the window whether or not it\n\t   has the focus: the gate left the game playing on with nothing reaching the screen --\n\t   Lock answered NULL, Prep_For_Blit gave up, and the window kept its last frame -- sound\n\t   and input alive, menus invisible. The surface is not lost, so there is nothing to gate. */\n",
    "why": "Lane P110: gating every Lock on GameInFocus in fullscreen stopped all drawing while the window was not focused and the game carried on (the owner's report: the game visuals stop updating while audio and the ESC menu still work). The host presents the window regardless of focus, so the surface is never lost and the gate has nothing to protect."
+  },
+  {
+   "file": "src/skirmish.cpp",
+   "old": "\thandle = GetDlgItem(window, 0x511);\n\tif (handle) {\n\t\tSendMessage(handle, 0x406, 1, MAKELONG(Rule->MinMoney, Rule->MPMaxMoney));\n\t\tSendMessage(handle, 0x405, 1, Session.Options.Credits);\n\t\tSendMessage(handle, 0x4ab, 0, Rule->MoneyIncrement);\n\t}\n",
+   "new": "\thandle = GetDlgItem(window, 0x511);\n\tif (handle) {\n\t\t/* native (lane A7): $10 slider units so the WORD-packed range can reach $100,000 (see below) */\n\t\tSendMessage(handle, 0x406, 1, MAKELONG(Rule->MinMoney / 10, (Rule->MPMaxMoney < 100000 ? 100000 : Rule->MPMaxMoney) / 10));\n\t\tSendMessage(handle, 0x405, 1, Session.Options.Credits / 10);\n\t\tSendMessage(handle, 0x4ab, 0, Rule->MoneyIncrement / 10 ? Rule->MoneyIncrement / 10 : 1);\n\t}\n",
+   "why": "Native (lane A7, the user's request): the starting-money slider reaches $100,000. Its range is set here with MAKELONG ends, which are 16-bit WORDs, so a $100,000 maximum cannot be represented directly (it would wrap to 34464); the slider therefore runs in $10 units -- range, position and step divided by 10 here and in netshare.cpp, read back x10 in skirmish.cpp's and netdlg2.cpp's handlers -- for an effective $100,000 maximum (or the mod's larger MaxMoney), the $100 step and the $10,000 default unchanged. The modem dialogs keep the old range (unreachable in this Android-only build)."
+  },
+  {
+   "file": "src/skirmish.cpp",
+   "old": "\t\t\tif (handle) Session.Options.Credits = SendMessage(handle, 0x400, 0, 0);\n",
+   "new": "\t\t\tif (handle) Session.Options.Credits = SendMessage(handle, 0x400, 0, 0) * 10; /* native (lane A7): $10 slider units, as the setting above */\n",
+   "why": "Native (lane A7): the read-back of the $10-unit starting-money slider (skirmish.cpp/netshare.cpp's setting block), so Session.Options.Credits holds dollars again."
+  },
+  {
+   "file": "src/netshare.cpp",
+   "old": "\t\tSendDlgItemMessage(window, 0x402, TBM_SETRANGE, TRUE, MAKELONG(Rule->MinMoney, Rule->MPMaxMoney));\n\t\tSendDlgItemMessage(window, 0x402, OD_SETTRACKSTEP, 0, Rule->MoneyIncrement);\n",
+   "new": "\t\t/* native (lane A7): $10 slider units, as skirmish.cpp */\n\t\tSendDlgItemMessage(window, 0x402, TBM_SETRANGE, TRUE, MAKELONG(Rule->MinMoney / 10, (Rule->MPMaxMoney < 100000 ? 100000 : Rule->MPMaxMoney) / 10));\n\t\tSendDlgItemMessage(window, 0x402, OD_SETTRACKSTEP, 0, Rule->MoneyIncrement / 10 ? Rule->MoneyIncrement / 10 : 1);\n",
+   "why": "Native (lane A7, the user's request): the starting-money slider reaches $100,000. Its range is set here with MAKELONG ends, which are 16-bit WORDs, so a $100,000 maximum cannot be represented directly (it would wrap to 34464); the slider therefore runs in $10 units -- range, position and step divided by 10 here and in netshare.cpp, read back x10 in skirmish.cpp's and netdlg2.cpp's handlers -- for an effective $100,000 maximum (or the mod's larger MaxMoney), the $100 step and the $10,000 default unchanged. The modem dialogs keep the old range (unreachable in this Android-only build)."
+  },
+  {
+   "file": "src/netshare.cpp",
+   "old": "\tSendDlgItemMessage(window, 0x402, TBM_SETPOS, TRUE, credits);\n",
+   "new": "\tSendDlgItemMessage(window, 0x402, TBM_SETPOS, TRUE, credits / 10); /* native (lane A7): $10 slider units */\n",
+   "why": "Native (lane A7): the read-back of the $10-unit starting-money slider (skirmish.cpp/netshare.cpp's setting block), so Session.Options.Credits holds dollars again."
+  },
+  {
+   "file": "src/netdlg2.cpp",
+   "old": "Session.Options.Credits = SendDlgItemMessage(window, 0x402, 0x400, 0, 0);",
+   "new": "Session.Options.Credits = SendDlgItemMessage(window, 0x402, 0x400, 0, 0) * 10; /* native (lane A7): $10 slider units, as netshare.cpp's setting */",
+   "why": "Native (lane A7): the read-back of the $10-unit starting-money slider (skirmish.cpp/netshare.cpp's setting block), so Session.Options.Credits holds dollars again."
+  },
+  {
+   "file": "src/netdlg2.cpp",
+   "old": "Session.Options.Credits = SendDlgItemMessage(window, 0x402, WM_USER, 0, 0);",
+   "new": "Session.Options.Credits = SendDlgItemMessage(window, 0x402, WM_USER, 0, 0) * 10; /* native (lane A7): $10 slider units, as netshare.cpp's setting */",
+   "why": "Native (lane A7): the read-back of the $10-unit starting-money slider (skirmish.cpp/netshare.cpp's setting block), so Session.Options.Credits holds dollars again."
   }
  ]
 }
