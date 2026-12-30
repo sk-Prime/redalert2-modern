@@ -1668,18 +1668,30 @@ hostos::Rect cheat_rect()
     int r[4 * 16];
     int n = ra2_native_command_bar_buttons(r, 16);
     if (n <= 0) return hostos::Rect{0, 0, 0, 0};
-    int right = 0, top = r[1], h = r[3];
+    // Anchor to the rightmost real button's own mapped rect. The old code built two synthetic
+    // corners from different buttons' extremes and mapped each independently; with split/zoom/
+    // render-scale layouts those corners can land in different regions (or a region and the
+    // fallback) and map with different scales, which inverted the rect (x1<=x0/y1<=y0 => the $
+    // disappeared) or placed it wrong.
+    int best = -1;
     for (int i = 0; i < n; ++i) {
-        right = SDL_max(right, r[4 * i] + r[4 * i + 2]);
-        top = SDL_min(top, r[4 * i + 1]);
-        h = SDL_max(h, r[4 * i + 3]);
+        const int *b = r + 4 * i;
+        if (b[2] <= 1 || b[3] <= 1) continue;
+        if (best < 0 || b[0] + b[2] > r[4 * best] + r[4 * best + 2]) best = i;
     }
-    if (h <= 0) h = 32;
-    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-    game_to_window((float)(right + 4), (float)top, &x0, &y0);
-    game_to_window((float)(right + 4 + h), (float)(top + h), &x1, &y1);
-    if (x1 <= x0 || y1 <= y0) return hostos::Rect{0, 0, 0, 0};
-    return hostos::Rect{x0, y0, x1 - x0, y1 - y0};
+    if (best < 0) return hostos::Rect{0, 0, 0, 0};
+    const int *b = r + 4 * best;
+    float ax = 0, ay = 0, bx1 = 0, by1 = 0;
+    game_to_window((float)b[0], (float)b[1], &ax, &ay);
+    game_to_window((float)(b[0] + 1), (float)(b[1] + 1), &bx1, &by1);
+    float px = bx1 - ax;
+    float py = by1 - ay;
+    float rw = b[2] * px;
+    float rh = b[3] * py;
+    if (rw <= 0 || rh <= 0 || px == 0) return hostos::Rect{0, 0, 0, 0};
+    float gap = 4.0f * (px > 0 ? px : -px);
+    if (gap < 1.0f) gap = 1.0f;
+    return hostos::Rect{ax + rw + gap, ay, rh, rh};
 }
 const touch::Output touch_out = {touch_move, touch_button, touch_pan_logged, touch_wheel_logged, touch_zoom,
                                  touch_team_button, touch_snap};
