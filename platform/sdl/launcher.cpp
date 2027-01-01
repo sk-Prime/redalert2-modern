@@ -18,6 +18,7 @@
 // pixels) to <prefix>-<n>.bmp before each action and when the launcher ends. RA2_NATIVE_LAUNCHER_BACKDROP=0 leaves
 // the game's backdrop out (the fallback is drawn).
 #include "launcher.hpp"
+#include "version.hpp"   // RA2_PORT_VERSION (CMake: defaults to PROJECT_VERSION, CI overrides with -DRA2_PORT_VERSION=<git-tag>)
 
 #include <SDL3/SDL.h>
 #include <math.h>
@@ -1261,6 +1262,16 @@ private:
                 text(Font::ui, 0.72f * em, x + box + 0.6f * size, y + size * 1.3f + i * 0.72f * em * 1.3f, hints[i], rgb(0xa9adb3, 0.75f));
             if (keyboard_ && focus_ == "always") focus_ring(row);
             y += rh + gap;
+        }
+
+        // The launcher's identity: version, maintainer and fork, just above the foot buttons.
+        if (!picking_) {
+            float size = 0.72f * em, line = size * 1.3f;
+            float ly = H - pad_b - sbh - (H - (ay + ah)) - 4 * line - gap;
+            if (ly < y) ly = y;
+            text(Font::ui, size, x, ly, "Version    : v " RA2_PORT_VERSION, kDim);
+            text(Font::ui, size, x, ly + line, "Maintainer : sk-prime", kDim);
+            text(Font::ui, size, x, ly + 2 * line, "Fork       : https://github.com/sk-Prime/redalert2-modern", kDim);
         }
 
 #if LAUNCHER_IMPORTS

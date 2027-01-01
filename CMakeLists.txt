@@ -5,13 +5,19 @@
 #   ./build.sh android       (the usual way: configures with the NDK toolchain, builds and packages the APK)
 #   ./build.sh android --ra2 (Red Alert 2 alone)
 cmake_minimum_required(VERSION 3.24)
-project(redalert2_modern VERSION 0.1.18 LANGUAGES C CXX ASM)
+project(redalert2_modern VERSION 0.1.20 LANGUAGES C CXX ASM)
 # This repo builds for Android only (arm64-v8a through the NDK toolchain; build.sh android). The ELF/Linux
 # lane below (RA2_LINUX, cmake/linux.cmake, platform/linux/dialect_linux.hpp, port/src/os_linux.cpp) is not a
 # desktop Linux build: Android is the same ELF build on bionic, and it is what the Android target uses.
 if(NOT ANDROID)
   message(FATAL_ERROR "redalert2-modern (this repo) builds for Android only: configure with the NDK toolchain file, as ./build.sh android does")
 endif()
+
+# Port version shown in the launcher. Defaults to PROJECT_VERSION (set by project() above); a CI build
+# can override with -DRA2_PORT_VERSION=<git-tag> so a build-tag bump drives the launcher's Version line.
+set(RA2_PORT_VERSION "${PROJECT_VERSION}" CACHE STRING "The port's version shown in the launcher")
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/platform/sdl/version.hpp.in"
+               "${CMAKE_CURRENT_BINARY_DIR}/version.hpp")
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

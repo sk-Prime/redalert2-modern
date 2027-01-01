@@ -385,6 +385,39 @@ static int YR_Arrange_Selected(void)
 	return 1;
 }
 
+// The crate drop (platform/sdl/host.cpp press_cheat_crate, Enhancements > Crate drop): drop one crate
+// at free space next to the current selection. safe == true -> a money crate only (powerup 0);
+// safe == false -> any goodie crate (powerup 20 = random by the crate share odds). Nothing selected or
+// no valid free space: no drop. The cell is bounds-checked before PlacePowerupCrate so it can never
+// land off-map.
+static int YR_Drop_Crate_Next_To_Selected(bool safe)
+{
+	if (CurrentObject.Count() == 0) return 0;
+	// Anchor on the first selected movable, player-movable ground unit (buildings and aircraft stay).
+	Cell anchor = CELL_NONE;
+	for (int i = 0; i < CurrentObject.Count(); ++i) {
+		ObjectClass *object = CurrentObject[i];
+		if (object == NULL || !object->Is_Techno()) continue;
+		TechnoClass *techno = (TechnoClass *)object;
+		if (!techno->Can_Player_Move()) continue;
+		if (techno->Fetch_RTTI() == RTTI_BUILDING || techno->Fetch_RTTI() == RTTI_AIRCRAFT) continue;
+		anchor = techno->Center_Coord().As_Cell();
+		break;
+	}
+	if (anchor == CELL_NONE) return 0;
+	// A walkable, overlay-free cell right next to the anchor.
+	Cell at = Map.Nearby_Location(anchor, SPEED_TRACK, -1, MZONE_NORMAL, false,
+	                              Point2D(1, 1), true, false, false, true, Cell(0, 0), false);
+	if (at == CELL_NONE) return 0;
+	// Never off-map: bounds-check before PlacePowerupCrate reads Map[at] directly.
+	if (at.X < 0 || at.X >= MAP_CELL_W || at.Y < 0 || at.Y >= MAP_CELL_H || !Map.Is_Valid(at)) return 0;
+	int powerup = safe ? 0 : 20;   // 0: money; 20: past CRATE_COUNT -> random goodie
+	if (!Map.PlacePowerupCrate(at, powerup)) return 0;  // no free crate slot: nothing
+	fprintf(stderr, "crate: dropped %s crate next to selection at %d,%d\n",
+	        safe ? "money" : "random", at.X, at.Y);
+	return 1;
+}
+
 // ra2_native_command: the touch toolbar's commands, as the RA2 hook (ra2/glue/mainloop_native.inc):
 // a keyboard command by its unique name (AllCommands, Execute with key 0). On the game's thread; nothing while input is locked (IgnoreInput).
 extern "C" int ra2_native_command(const char * name)
@@ -400,6 +433,10 @@ extern "C" int ra2_native_command(const char * name)
 		if (PlayerPtr) PlayerPtr->Refund_Money(amount > 0 ? amount : 1000);
 		return 1;
 	}
+	// The crate drop (platform/sdl/host.cpp press_cheat_crate, Enhancements > Crate drop):
+	// DropCrateSafe drops a money crate, DropCrateTrap drops a random crate next to the selection.
+	if (!strcmp(name, "DropCrateSafe")) return YR_Drop_Crate_Next_To_Selected(true);
+	if (!strcmp(name, "DropCrateTrap")) return YR_Drop_Crate_Next_To_Selected(false);
 	for (int i = 0; i < AllCommands.Count(); ++i) {
 		CommandClass const * command = AllCommands[i];
 		if (command && !strcmp(command->Get_Unique_Name(), name)) {

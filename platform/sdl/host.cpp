@@ -371,6 +371,7 @@ constexpr Uint64 kModeReleaseMs = 250;
 Uint64 mode_release_ms = 0;   // when the one-shot modes go off (release_modes; 0: not due)
 bool oneshot_orders = false;  // Enhancements > One-shot orders (off by default) (ra2_host_set_touch_oneshot)
 int cheat_money = 0;          // Enhancements > Money cheat amount per press (0: off) (ra2_host_set_cheat_money)
+int cheat_crate_drop = 0;     // Enhancements > Crate drop: 0 off, 1 safe money crate, 2 trap random crate (ra2_host_set_crate_drop)
 bool text_input_on = false;
 // The on-screen keyboard put away with the Keys button (lane C13, user: no way to dismiss it):
 // while set, an edit control's focus does not bring it back. Cleared when the focus leaves the
@@ -382,6 +383,7 @@ SDL_TouchID const script_touch = 0x5C5D;   // scripted fingers: coordinates in g
 SDL_FingerID toggle_finger = 0;            // the finger that pressed a toggle (its gesture is the toggle's)
 bool ribbon_mouse_down = false;            // a mouse press that began on the ribbon (its release is the ribbon's too)
 bool cheat_mouse_down = false;             // a mouse press that began on the money cheat's $ button
+bool cheat_crate_mouse_down = false;       // a mouse press that began on the crate drop's button
 Uint32 const kScriptedToolbar = SDL_EVENT_USER + 0x5C;   // input script "toolbar ITEM" (never pushed to SDL)
 Uint32 const kScriptedZoom = SDL_EVENT_USER + 0x5D;      // input script "zoom FACTOR X Y" (lane C16)
 Uint32 const kScriptedMapCheck = SDL_EVENT_USER + 0x5E;  // input script "mapcheck" (lane C16)
@@ -1693,6 +1695,17 @@ hostos::Rect cheat_rect()
     if (gap < 1.0f) gap = 1.0f;
     return hostos::Rect{ax + rw + gap, ay, rh, rh};
 }
+// The crate drop's button (Enhancements > Crate drop): just right of the money cheat's $ button,
+// in window points. Zero-size when the drop is off, not in play, or the bar shows no buttons.
+// Its cell is the same square size as cheat_rect's.
+hostos::Rect cheat_crate_rect()
+{
+    if (cheat_crate_drop == 0 || controls != Controls::play) return hostos::Rect{0, 0, 0, 0};
+    hostos::Rect cr = cheat_rect();
+    if (cr.w <= 0 || cr.h <= 0) return hostos::Rect{0, 0, 0, 0};
+    float gap = 4.0f;
+    return hostos::Rect{cr.x + cr.w + gap, cr.y, cr.h, cr.h};
+}
 const touch::Output touch_out = {touch_move, touch_button, touch_pan_logged, touch_wheel_logged, touch_zoom,
                                  touch_team_button, touch_snap};
 
@@ -2112,6 +2125,17 @@ void press_cheat_money()
     }
     queue_command(("CheatMoney" + std::to_string(cheat_money)).c_str());
 }
+// The crate drop button pressed (finger or mouse): queue DropCrateSafe/DropCrateTrap for the game's
+// thread (ra2_native_command), never in a network game (it would desync the players).
+void press_cheat_crate(int mode)
+{
+    if (cheat_crate_drop == 0) return;
+    if (ra2_native_network_game()) {
+        fprintf(stderr, "host: crate drop refused in a network game\n");
+        return;
+    }
+    queue_command(mode == 1 ? "DropCrateSafe" : "DropCrateTrap");
+}
 void finger_event(SDL_TouchFingerEvent const &f, Uint32 type)
 {
     if (type == SDL_EVENT_FINGER_DOWN && touch_ui) use_mouse(false);
@@ -2165,6 +2189,13 @@ void finger_event(SDL_TouchFingerEvent const &f, Uint32 type)
             hostos::Rect cr = cheat_rect();
             if (cr.w > 0 && wx >= cr.x && wx < cr.x + cr.w && wy >= cr.y && wy < cr.y + cr.h) {
                 press_cheat_money();
+                toggle_finger = f.fingerID;
+                return;
+            }
+            // The crate drop's button is the finger's too (cheat_crate_rect; play only).
+            hostos::Rect cc = cheat_crate_rect();
+            if (cc.w > 0 && wx >= cc.x && wx < cc.x + cc.w && wy >= cc.y && wy < cc.y + cc.h) {
+                press_cheat_crate(cheat_crate_drop);
                 toggle_finger = f.fingerID;
                 return;
             }
@@ -2468,6 +2499,20 @@ void pump_events()
                 }
                 if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && cheat_mouse_down) {
                     cheat_mouse_down = false;
+                    break;
+                }
+                // The crate drop's button first (cheat_crate_rect, at the raw window place).
+                hostos::Rect cc = cheat_crate_rect();
+                bool on_crate = cc.w > 0 && raw_x >= cc.x && raw_x < cc.x + cc.w && raw_y >= cc.y && raw_y < cc.y + cc.h;
+                if (on_crate) {
+                    if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                        if (e.button.button == SDL_BUTTON_LEFT) press_cheat_crate(cheat_crate_drop);
+                        cheat_crate_mouse_down = true;
+                    }
+                    break;
+                }
+                if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && cheat_crate_mouse_down) {
+                    cheat_crate_mouse_down = false;
                     break;
                 }
             }
@@ -2774,6 +2819,15 @@ void draw_overlay(float density)
             hostos::Rect cell{cr.x + pad, cr.y + pad, cr.w - 2 * pad, cr.h - 2 * pad};
             fill_box(cell, 0, 0, 0, 170);
             draw_text(cell, "$");
+        }
+        // The crate drop's button beside the $ button (Enhancements > Crate drop): a borderless
+        // filled square of the same size, dark fill with a letter to tell safe from trap.
+        hostos::Rect cc = cheat_crate_rect();
+        if (cc.w > 0) {
+            double pad = SDL_min(cc.w, cc.h) * 0.125;
+            hostos::Rect cell{cc.x + pad, cc.y + pad, cc.w - 2 * pad, cc.h - 2 * pad};
+            fill_box(cell, 0, 0, 0, 170);
+            draw_text(cell, cheat_crate_drop == 1 ? "C" : "?");
         }
     } else {
         int first = 0, count = shown_buttons(&first);
@@ -4348,6 +4402,12 @@ void ra2_host_set_touch_oneshot(bool on)
 void ra2_host_set_cheat_money(int amount)
 {
     cheat_money = amount > 0 ? amount : 0;
+    redraw();
+}
+// Enhancements > Crate drop (enhancements.cpp apply): 0 off, 1 safe money crate, 2 trap random crate.
+void ra2_host_set_crate_drop(int mode)
+{
+    cheat_crate_drop = mode > 2 ? 0 : mode;
     redraw();
 }
 

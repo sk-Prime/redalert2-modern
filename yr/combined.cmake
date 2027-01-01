@@ -74,6 +74,9 @@ set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/platform/sdl/launcher_f
 function(ra2_thin_host_launcher target)
   target_sources(${target} PRIVATE ${ra2_launcher_sources})
   target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/port/include" "${CMAKE_CURRENT_SOURCE_DIR}/platform/sdl")
+  # The generated version.hpp (top-level CMakeLists.txt: RA2_PORT_VERSION, overridable by CI with
+  # -DRA2_PORT_VERSION=<git-tag> so a build-tag bump drives the launcher's Version line).
+  target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
   # stb_truetype.h for launcher_text.cpp alone (a -isystem folder holding nothing else of ours).
   target_include_directories(${target} SYSTEM PRIVATE "${ra2_launcher_assets}")
 endfunction()
