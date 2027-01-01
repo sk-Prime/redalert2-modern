@@ -25,7 +25,7 @@ class CrateClass {
 		bool Is_Expired(void) const {return(Is_Valid() && Timer == 0);}
 		bool Is_Valid(void) const {return(Location != CELL_NONE);}
 		bool WillRegenerate(void) const {return(Regenerate);}
-		void Regenerate(bool on) {Regenerate = on;}
+		void SetRegenerate(bool on) {Regenerate = on;}
 
 	private:
 		static bool Put_Crate(Cell & cell);
