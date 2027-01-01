@@ -13,7 +13,7 @@
 
 /* $Header: /CounterStrike/CRATE.H 1     3/03/97 10:24a Joe_bostic $ */
 /***********************************************************************************************
- ***              C O N F I D E N T I A L  ---  W E S T W O O D  S T U D I O S               ***
+ ***              C O N F I D E N T I A L  ---  W E S T W O O D  S T U D I O               ***
  ***********************************************************************************************
  *                                                                                             *
  *                 Project Name : Command & Conquer                                            *
@@ -25,10 +25,9 @@
  *                   Start Date : 08/26/96                                                     *
  *                                                                                             *
  *                  Last Update : August 26, 1996 [JLB]                                        *
- *                                                                                             *
  *---------------------------------------------------------------------------------------------*
  * Functions:                                                                                  *
- * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
+ * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #pragma once
 
@@ -40,13 +39,15 @@
 
 class CrateClass {
 	public:
-		CrateClass(void) : Timer(NoInitClass()), Location(0,0) {}
+		CrateClass(void) : Timer(NoInitClass()), Location(0,0), Regenerate(true) {}
 		void Init(void) {Make_Invalid();}
-		bool Create_Crate(Cell const & cell);
+		bool Create_Crate(Cell const & cell, bool regenerate = true);
 		bool Is_Here(Cell const & cell) const {return(Is_Valid() && cell == Location);}
 		bool Remove_It(void);
 		bool Is_Expired(void) const {return(Is_Valid() && Timer == 0);}
 		bool Is_Valid(void) const {return(Location != CELL_NONE);}
+		bool WillRegenerate(void) const {return(Regenerate);}
+		void Regenerate(bool on) {Regenerate = on;}
 
 	private:
 		static bool Put_Crate(Cell & cell);
@@ -62,4 +63,12 @@ class CrateClass {
 		 * for the whole object.
 		 */
 		Cell Location;
-};
+
+		/*
+		 * When true (the default), MapClass::Logic regenerates this crate at a new random
+		 * spot after its timer expires. Crates dropped by the player's crate-drop button
+		 * are one-shot: they expire and vanish without respawning elsewhere, so they never
+		 * increase the total number of crates on the map.
+		 */
+		bool Regenerate;
+	};

@@ -39,6 +39,7 @@
 #include "mission.hh"	// MISSION_MOVE
 #include "cell.h"		// complete CellClass (Map[cell] -> AbstractClass conversions)
 #include "sun.h"		// MAP_CELL_W/H bounds for the tile helper
+#include "inline.h"		// ccrand.h -> Random_Pick (safe-crate whitelist pick)
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -386,10 +387,12 @@ static int YR_Arrange_Selected(void)
 }
 
 // The crate drop (platform/sdl/host.cpp press_cheat_crate, Enhancements > Crate drop): drop one crate
-// at free space next to the current selection. safe == true -> a money crate only (powerup 0);
-// safe == false -> any goodie crate (powerup 20 = random by the crate share odds). Nothing selected or
-// no valid free space: no drop. The cell is bounds-checked before PlacePowerupCrate so it can never
-// land off-map.
+// at free space next to the current selection. safe == true -> a safe goodie crate only (whitelist,
+// no explosions/gas/ICBM/napalm/darkness/tiberium/ion-storm); safe == false -> any goodie crate
+// (powerup 20 = random by the crate share odds, includes traps). Nothing selected or no valid free
+// space: no drop. The cell is bounds-checked before PlacePowerupCrate so it can never land off-map.
+// Dropped crates are one-shot: they expire and vanish without respawning elsewhere, so they never
+// increase the total number of crates on the map.
 static int YR_Drop_Crate_Next_To_Selected(bool safe)
 {
 	if (CurrentObject.Count() == 0) return 0;
@@ -411,10 +414,23 @@ static int YR_Drop_Crate_Next_To_Selected(bool safe)
 	if (at == CELL_NONE) return 0;
 	// Never off-map: bounds-check before PlacePowerupCrate reads Map[at] directly.
 	if (at.X < 0 || at.X >= MAP_CELL_W || at.Y < 0 || at.Y >= MAP_CELL_H || !Map.Is_Valid(at)) return 0;
-	int powerup = safe ? 0 : 20;   // 0: money; 20: past CRATE_COUNT -> random goodie
-	if (!Map.PlacePowerupCrate(at, powerup)) return 0;  // no free crate slot: nothing
+	int powerup;
+	if (safe) {
+		// Safe whitelist: beneficial goodies only, no traps (explosion, gas, ICBM, napalm,
+		// darkness, ion storm, tiberium).
+		static const int SAFE_CRATES[] = {
+			CRATE_MONEY, CRATE_UNIT, CRATE_HEAL_BASE, CRATE_CLOAK, CRATE_SQUAD,
+			CRATE_REVEAL, CRATE_ARMOR, CRATE_SPEED, CRATE_FIREPOWER,
+			CRATE_INVULN, CRATE_VETERAN, CRATE_POD
+		};
+		powerup = SAFE_CRATES[Random_Pick(0, (int)(sizeof(SAFE_CRATES) / sizeof(SAFE_CRATES[0])) - 1)];
+	} else {
+		powerup = 20;   // 20: past CRATE_COUNT -> random goodie (includes traps)
+	}
+	// One-shot: regenerate = false so the crate never respawns at a random map location.
+	if (!Map.PlacePowerupCrate(at, powerup, false)) return 0;  // no free crate slot: nothing
 	fprintf(stderr, "crate: dropped %s crate next to selection at %d,%d\n",
-	        safe ? "money" : "random", at.X, at.Y);
+	        safe ? "safe" : "trap", at.X, at.Y);
 	return 1;
 }
 
@@ -434,7 +450,8 @@ extern "C" int ra2_native_command(const char * name)
 		return 1;
 	}
 	// The crate drop (platform/sdl/host.cpp press_cheat_crate, Enhancements > Crate drop):
-	// DropCrateSafe drops a money crate, DropCrateTrap drops a random crate next to the selection.
+	// DropCrateSafe drops a safe goodie crate, DropCrateTrap drops a random crate next to the
+	// selection. Both are one-shot: they never respawn elsewhere.
 	if (!strcmp(name, "DropCrateSafe")) return YR_Drop_Crate_Next_To_Selected(true);
 	if (!strcmp(name, "DropCrateTrap")) return YR_Drop_Crate_Next_To_Selected(false);
 	for (int i = 0; i < AllCommands.Count(); ++i) {

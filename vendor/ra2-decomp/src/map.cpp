@@ -2005,7 +2005,7 @@ void MapClass::Logic(void)
 {
 	if (Session.Type != GAME_NORMAL && Session.Options.Goodies) {
 		for (int index = 0; index < ARRAY_SIZE(Crates); index++) {
-			if (Crates[index].Is_Expired()) {
+			if (Crates[index].Is_Expired() && Crates[index].WillRegenerate()) {
 				Crates[index].Remove_It();
 				Place_Random_Crate();
 			}
@@ -2059,7 +2059,7 @@ bool MapClass::Place_Random_Crate(void)
 }
 
 // FUNCTION: GAMEMD 0x0056BEC0
-bool MapClass::PlacePowerupCrate(Cell cell, int powerup)
+bool MapClass::PlacePowerupCrate(Cell cell, int powerup, bool regenerate)
 {
 	if (Map[cell].Land_Type() == LAND_WATER) {
 		cell = Map.Nearby_Location(cell, SPEED_FLOAT);
@@ -2071,7 +2071,7 @@ bool MapClass::PlacePowerupCrate(Cell cell, int powerup)
 	for (crateindex = 0; crateindex < ARRAY_SIZE(Crates); crateindex++) {
 		if (!Crates[crateindex].Is_Valid()) break;
 	}
-	if (crateindex != ARRAY_SIZE(Crates) && Crates[crateindex].Create_Crate(cell)) {
+	if (crateindex != ARRAY_SIZE(Crates) && Crates[crateindex].Create_Crate(cell, regenerate)) {
 		if (powerup != 20) {
 			Map[cell].OverlayData = powerup;
 		}

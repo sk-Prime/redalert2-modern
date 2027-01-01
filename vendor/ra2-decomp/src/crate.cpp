@@ -59,7 +59,7 @@ bool CrateClass::Remove_It(void)
 }
 
 // FUNCTION: GAMEMD 0x004A17C0
-bool CrateClass::Create_Crate(Cell const & cell)
+bool CrateClass::Create_Crate(Cell const & cell, bool regenerate)
 {
 	Remove_It();
 
@@ -69,6 +69,7 @@ bool CrateClass::Create_Crate(Cell const & cell)
 		Location = loc;
 		Timer = int(Random_Double(Rule->CrateTime * (TICKS_PER_MINUTE / 2), Rule->CrateTime * (TICKS_PER_MINUTE * 2)));
 		Timer.Start();
+		Regenerate = regenerate;
 		return (true);
 	}
 	return (false);

@@ -129,7 +129,7 @@ class MapClass: public GScreenClass
 		int Cell_Threat(Cell const & cell, HouseClass const & house);
 		Cell Pick_Random_Location(void) const;
 		bool Place_Random_Crate(void);
-		bool Place_Crate(Cell cell, CrateType type); // RA2: 0x54E580
+		bool Place_Crate(Cell cell, CrateType type, bool regenerate = true); // RA2: 0x54E580
 		bool Remove_Crate(Cell const & cell);
 		void Shroud_The_Map(void);
 		void Reveal_The_Map(void);

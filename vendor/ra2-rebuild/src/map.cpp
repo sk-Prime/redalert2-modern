@@ -2989,7 +2989,7 @@ void MapClass::Logic(void)
 		**	spot.
 		*/
 		for (int index = 0; index < ARRAY_SIZE(Crates); index++) {
-			if (Crates[index].Is_Expired()) {
+			if (Crates[index].Is_Expired() && Crates[index].WillRegenerate()) {
 				Crates[index].Remove_It();
 				Place_Random_Crate();
 			}
@@ -3092,7 +3092,7 @@ bool MapClass::Place_Random_Crate(void)
 }
 
 
-bool MapClass::Place_Crate(Cell cell, CrateType type)
+bool MapClass::Place_Crate(Cell cell, CrateType type, bool regenerate)
 {
 	if (Map[cell].Land_Type() == LAND_WATER) {
 		cell = Map.Nearby_Location(cell, SPEED_FLOAT);
@@ -3108,7 +3108,7 @@ bool MapClass::Place_Crate(Cell cell, CrateType type)
 		return(false);
 	}
 
-	if (Crates[index].Create_Crate(cell)) {
+	if (Crates[index].Create_Crate(cell, regenerate)) {
 		if (type != 20) {
 			Map[cell].OverlayData = type;
 		}

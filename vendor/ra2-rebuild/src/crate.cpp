@@ -93,7 +93,7 @@ bool CrateClass::Remove_It(void)
  * HISTORY:                                                                                    *
  *   08/26/1996 JLB : Created.                                                                 *
  *=============================================================================================*/
-bool CrateClass::Create_Crate(Cell const & cell)
+bool CrateClass::Create_Crate(Cell const & cell, bool regenerate)
 {
 	/*
 	**	Remove any existing crate that this crate class is tracking.
@@ -109,6 +109,7 @@ bool CrateClass::Create_Crate(Cell const & cell)
 		Location = loc;
 		Timer = int(Random_Double(Rule->CrateTime * (TICKS_PER_MINUTE/2), Rule->CrateTime * (TICKS_PER_MINUTE*2)));
 		Timer.Start();
+		Regenerate = regenerate;
 		return(true);
 	}
 	return(false);
