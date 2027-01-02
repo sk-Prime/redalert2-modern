@@ -2000,12 +2000,19 @@ bool MapClass::Read_Binary_5(Straw & straw)
 	return(true);
 }
 
+// RA2-port: one-shot dropped crates (PlacePowerupCrate with regenerate=false) must not
+// respawn when they expire. The flag cannot live in CrateClass: Crates[256] sits inside
+// MouseClass, whose image is saved, and a new member grows it past the original's size
+// (the original_layouts check). Indexed by Crates[] slot instead; false (the default,
+// and what a loaded original save gets) means regenerate as usual.
+static bool CrateOneShot[256]; // one per MapClass::Crates slot (map.h)
+
 // FUNCTION: GAMEMD 0x0056BBE0
 void MapClass::Logic(void)
 {
 	if (Session.Type != GAME_NORMAL && Session.Options.Goodies) {
 		for (int index = 0; index < ARRAY_SIZE(Crates); index++) {
-			if (Crates[index].Is_Expired() && Crates[index].WillRegenerate()) {
+			if (Crates[index].Is_Expired() && !CrateOneShot[index]) {
 				Crates[index].Remove_It();
 				Place_Random_Crate();
 			}
@@ -2052,6 +2059,7 @@ bool MapClass::Place_Random_Crate(void)
 		}
 
 		if (Crates[crateindex].Create_Crate(cell)) {
+			CrateOneShot[crateindex] = false;
 			return(true);
 		}
 	}
@@ -2071,7 +2079,8 @@ bool MapClass::PlacePowerupCrate(Cell cell, int powerup, bool regenerate)
 	for (crateindex = 0; crateindex < ARRAY_SIZE(Crates); crateindex++) {
 		if (!Crates[crateindex].Is_Valid()) break;
 	}
-	if (crateindex != ARRAY_SIZE(Crates) && Crates[crateindex].Create_Crate(cell, regenerate)) {
+	if (crateindex != ARRAY_SIZE(Crates) && Crates[crateindex].Create_Crate(cell)) {
+		CrateOneShot[crateindex] = !regenerate;
 		if (powerup != 20) {
 			Map[cell].OverlayData = powerup;
 		}

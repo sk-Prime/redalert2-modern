@@ -117,6 +117,15 @@ static inline bool Is_Occupy_Offset(Point2D const & offset) // RA2: an offset is
 	return(offset.X != 0xFFFF || offset.Y != 0xFFFF);
 }
 
+/*
+** RA2: one-shot dropped crates (Place_Crate with regenerate=false) must not respawn when
+** they expire. The flag cannot live in CrateClass: Crates[256] sits inside MouseClass,
+** whose image is saved, and a new member grows it past the original's size (the
+** original_layouts check). This side table is indexed by Crates[] slot instead; false
+** (the default, and what a loaded original save gets) means regenerate as usual.
+*/
+static bool CrateOneShot[256]; // one per MapClass::Crates slot (map.h)
+
 Cell const MapClass::RadiusOffset[] = {
 	/* 0  */	Cell(0,0),
 	/* 1  */	Cell(1,-1),Cell(0,-1),Cell(-1,-1),Cell(-1,0),Cell(1,0),Cell(-1,1),Cell(0,1),Cell(1,1),
@@ -2989,7 +2998,7 @@ void MapClass::Logic(void)
 		**	spot.
 		*/
 		for (int index = 0; index < ARRAY_SIZE(Crates); index++) {
-			if (Crates[index].Is_Expired() && Crates[index].WillRegenerate()) {
+			if (Crates[index].Is_Expired() && !CrateOneShot[index]) {
 				Crates[index].Remove_It();
 				Place_Random_Crate();
 			}
@@ -3085,6 +3094,7 @@ bool MapClass::Place_Random_Crate(void)
 		}
 
 		if (Crates[crateindex].Create_Crate(cell)) {
+			CrateOneShot[crateindex] = false;
 			return(true);
 		}
 	}
@@ -3108,7 +3118,8 @@ bool MapClass::Place_Crate(Cell cell, CrateType type, bool regenerate)
 		return(false);
 	}
 
-	if (Crates[index].Create_Crate(cell, regenerate)) {
+	if (Crates[index].Create_Crate(cell)) {
+		CrateOneShot[index] = !regenerate;
 		if (type != 20) {
 			Map[cell].OverlayData = type;
 		}
